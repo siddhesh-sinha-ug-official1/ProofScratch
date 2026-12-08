@@ -13,15 +13,24 @@ class RemoteHttpBackend implements ProofBackend {
     required String baseUrl,
     http.Client? client,
     http.Client Function()? evalClientFactory,
+    List<Duration>? healthRetryDelays,
   })  : _baseUrl = normalizeBaseUrl(baseUrl),
         _client = client ?? http.Client(),
         _ownsClient = client == null,
-        _evalClientFactory = evalClientFactory;
+        _evalClientFactory = evalClientFactory,
+        _healthRetryDelays = healthRetryDelays ?? _defaultHealthRetryDelays;
+
+  static const List<Duration> _defaultHealthRetryDelays = <Duration>[
+    Duration(milliseconds: 800),
+    Duration(milliseconds: 1500),
+    Duration(milliseconds: 2500),
+  ];
 
   final String _baseUrl;
   final http.Client _client;
   final bool _ownsClient;
   final http.Client Function()? _evalClientFactory;
+  final List<Duration> _healthRetryDelays;
   http.Client? _activeEvalClient;
 
   static final RegExp _rfc1918Re = RegExp(
@@ -110,7 +119,8 @@ class RemoteHttpBackend implements ProofBackend {
   @override
   Future<BackendHealth> checkHealth() async {
     Object? lastErr;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    final totalAttempts = _healthRetryDelays.length + 1;
+    for (var attempt = 0; attempt < totalAttempts; attempt++) {
       try {
         final resp = await _client.get(
           _uri('/api/health'),
@@ -119,9 +129,9 @@ class RemoteHttpBackend implements ProofBackend {
         final retryableStatus = resp.statusCode == 502 ||
             resp.statusCode == 503 ||
             resp.statusCode == 504;
-        if (retryableStatus && attempt == 0) {
+        if (retryableStatus && attempt < _healthRetryDelays.length) {
           lastErr = 'HTTP ${resp.statusCode}';
-          await Future<void>.delayed(const Duration(milliseconds: 900));
+          await Future<void>.delayed(_healthRetryDelays[attempt]);
           continue;
         }
         final body = _decodeJsonObject(resp);
@@ -154,8 +164,8 @@ class RemoteHttpBackend implements ProofBackend {
           detail: 'Health check failed for $_baseUrl: $e',
         );
       }
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (attempt < _healthRetryDelays.length) {
+        await Future<void>.delayed(_healthRetryDelays[attempt]);
       }
     }
     return BackendHealth(

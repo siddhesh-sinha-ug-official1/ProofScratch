@@ -98,11 +98,12 @@ void main() {
 
   group('RemoteHttpBackend retry, single-flight cancellation & error handling',
       () {
-    test('retries checkHealth once on cold-start 503 then succeeds', () async {
+    test('retries checkHealth across multi-step cold-start 503s then succeeds',
+        () async {
       var attempts = 0;
       final client = MockClient((req) async {
         attempts++;
-        if (attempts == 1) {
+        if (attempts <= 2) {
           return http.Response('<html>503 Booting</html>', 503);
         }
         return http.Response(
@@ -117,13 +118,18 @@ void main() {
       final backend = RemoteHttpBackend(
         baseUrl: 'http://127.0.0.1:4317',
         client: client,
+        healthRetryDelays: const [
+          Duration(milliseconds: 1),
+          Duration(milliseconds: 1),
+          Duration(milliseconds: 1),
+        ],
       );
       addTearDown(backend.dispose);
 
       final health = await backend.checkHealth();
       expect(health.ok, isTrue);
       expect(health.leanVersion, '4.33.1');
-      expect(attempts, 2);
+      expect(attempts, 3);
     });
 
     test('does NOT retry checkHealth on 4xx client errors', () async {
