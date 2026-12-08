@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   ELAN_VERSION: "4.5.0"
@@ -85,30 +85,98 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter build ${{ matrix.target }} --release --suppress-analytics
 
-      - name: Package Windows release archive
+      - name: Package Windows standalone release archive (with minimal Init-only Lean sysroot)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'proofscratch-windows-x64'
-          New-Item -ItemType Directory -Force -Path $stage, "$stage\lean\.lake\build\bin", "$stage\lean\.lake\build\lib" | Out-Null
+          $sysroot = Join-Path $stage 'lean\sysroot'
+          New-Item -ItemType Directory -Force -Path $stage, "$stage\lean\.lake\build\bin", "$stage\lean\.lake\build\lib", "$sysroot\bin", "$sysroot\lib\lean" | Out-Null
           Copy-Item -Recurse 'app\build\windows\x64\runner\Release\*' $stage
           Copy-Item 'lean\lean-toolchain', 'lean\lakefile.toml' "$stage\lean\"
           Copy-Item 'lean\.lake\build\bin\proofscratch-engine.exe' "$stage\lean\.lake\build\bin\"
           Copy-Item -Recurse 'lean\.lake\build\lib\lean' "$stage\lean\.lake\build\lib\lean"
-          Copy-Item 'LICENSE', 'NOTICE', 'CREDITS.md', 'README.md' $stage
-          Compress-Archive -Path "$stage\*" -DestinationPath "proofscratch-windows-x64.zip" -Force
 
-      - name: Package Linux release archive
+          # Bundle minimal runtime Lean 4.33.1 sysroot (runtime DLLs + Init *.olean* only; omits Std/Lean/LLVM)
+          $tcRaw = (Get-Content -Path 'lean\lean-toolchain' -Raw).Trim()
+          $tcDirName = $tcRaw.Replace('/', '--').Replace(':', '---')
+          $tcRoot = Join-Path (Join-Path $env:USERPROFILE '.elan\toolchains') $tcDirName
+          Get-ChildItem "$tcRoot\bin\*.dll" | Where-Object {
+            $_.Name -notin @('libLLVM-22.dll', 'libclang-cpp.dll', 'libLake_shared.dll')
+          } | Copy-Item -Destination "$sysroot\bin\"
+          Copy-Item "$tcRoot\lib\lean\Init.olean*" "$sysroot\lib\lean\"
+          $initSrc = "$tcRoot\lib\lean\Init"
+          $initDst = "$sysroot\lib\lean\Init"
+          Get-ChildItem $initSrc -Recurse -File -Filter '*.olean*' | ForEach-Object {
+            $rel = $_.FullName.Substring($initSrc.Length + 1)
+            $destFile = Join-Path $initDst $rel
+            $destDir = Split-Path $destFile -Parent
+            if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+            Copy-Item $_.FullName $destFile
+          }
+
+          # Clean-environment standalone smoke test (no ELAN_HOME, no elan on PATH)
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = "$stage\lean\.lake\build\bin\proofscratch-engine.exe"
+          $psi.WorkingDirectory = "$stage\lean"
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.EnvironmentVariables.Clear()
+          $psi.EnvironmentVariables['SYSTEMROOT'] = $env:SYSTEMROOT
+          $psi.EnvironmentVariables['PATH'] = "$sysroot\bin;$env:SYSTEMROOT\System32"
+          $psi.EnvironmentVariables['LEAN_SYSROOT'] = $sysroot
+          $psi.EnvironmentVariables['LEAN_PATH'] = "$stage\lean\.lake\build\lib\lean;$sysroot\lib\lean"
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $ready = $proc.StandardOutput.ReadLine()
+          $writer = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding($false)))
+          $writer.WriteLine('{"id":"smoke","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}')
+          $writer.Flush()
+          $evalOut = $proc.StandardOutput.ReadLine()
+          $writer.Close()
+          $proc.WaitForExit(15000) | Out-Null
+          if ($proc.ExitCode -ne 0 -or ($evalOut -notmatch '"kernelVerified":true')) {
+            throw "Standalone Windows smoke test failed! exit=$($proc.ExitCode) ready=$ready out=$evalOut err=$($proc.StandardError.ReadToEnd())"
+          }
+          Write-Output "Standalone Windows smoke test PASSED (zero elan): $ready"
+
+          Copy-Item 'LICENSE', 'NOTICE', 'CREDITS.md', 'README.md' $stage
+          Compress-Archive -Path $stage -DestinationPath "proofscratch-windows-x64.zip" -Force
+
+      - name: Package Linux standalone release archive (with minimal Init-only Lean sysroot)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/proofscratch-linux-x64"
-          mkdir -p "$STAGE/lean/.lake/build/bin" "$STAGE/lean/.lake/build/lib"
+          SYSROOT="$STAGE/lean/sysroot"
+          mkdir -p "$STAGE/lean/.lake/build/bin" "$STAGE/lean/.lake/build/lib" "$SYSROOT/lib/lean"
           cp -a app/build/linux/x64/release/bundle/. "$STAGE/"
           cp lean/lean-toolchain lean/lakefile.toml "$STAGE/lean/"
           cp lean/.lake/build/bin/proofscratch-engine "$STAGE/lean/.lake/build/bin/"
           cp -a lean/.lake/build/lib/lean "$STAGE/lean/.lake/build/lib/lean"
+
+          # Bundle minimal runtime Lean 4.33.1 sysroot (shared libs + Init *.olean* only; omits Std/Lean/static .a)
+          TC_RAW="$(tr -d '\r\n' < lean/lean-toolchain)"
+          TC_DIR="$(printf '%s' "$TC_RAW" | sed 's|/|--|g; s|:|---|g')"
+          TC_LIB="$HOME/.elan/toolchains/${TC_DIR}/lib"
+          cp -a "$TC_LIB"/*.so* "$SYSROOT/lib/" 2>/dev/null || true
+          cp -a "$TC_LIB/lean"/*.so* "$SYSROOT/lib/lean/" 2>/dev/null || true
+          cp -a "$TC_LIB/lean"/Init.olean* "$SYSROOT/lib/lean/"
+          (cd "$TC_LIB/lean" && find Init -type f -name '*.olean*' -exec cp --parents -a {} "$SYSROOT/lib/lean/" \;)
+
+          # Clean-environment standalone smoke test (env -i, no ELAN_HOME, no ~/.elan on PATH)
+          SMOKE_OUT="$(env -i \
+            PATH="/usr/bin:/bin" \
+            LEAN_SYSROOT="$SYSROOT" \
+            LEAN_PATH="$STAGE/lean/.lake/build/lib/lean:$SYSROOT/lib/lean" \
+            LD_LIBRARY_PATH="$SYSROOT/lib/lean:$SYSROOT/lib" \
+            "$STAGE/lean/.lake/build/bin/proofscratch-engine" <<< '{"id":"smoke","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}')"
+          echo "$SMOKE_OUT" | grep -q '"kernelVerified":true'
+          echo "Standalone Linux smoke test PASSED (zero elan)."
+
           cp LICENSE NOTICE CREDITS.md README.md "$STAGE/"
           tar -czf proofscratch-linux-x64.tar.gz -C "$RUNNER_TEMP" proofscratch-linux-x64
 
@@ -122,6 +190,8 @@ jobs:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build-desktop
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -138,7 +208,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cat <<'EOF' > release-notes.md
+          ## ProofScratch ${GITHUB_REF_NAME}
+
+          Standalone desktop bundles include the Flutter desktop UI, compiled `proofscratch-engine`, and a minimal `Init`-only Lean 4.33.1 runtime sysroot (`lean/sysroot/`). **No `elan` or Lean toolchain installation is required.**
+
+          ### Quick Launch
+          - **Windows (`proofscratch-windows-x64.zip`):** Extract and run `proofscratch-windows-x64\proofscratch_app.exe`.
+          - **Linux (`proofscratch-linux-x64.tar.gz`):** Extract and run `./proofscratch-linux-x64/proofscratch_app`.
+          - **Docker / Self-Hosted Web:** See `README.md` (`docker build -t proofscratch . && docker run -p 8080:8080 proofscratch`).
+
+          ### Checksum Verification
+          ```bash
+          # Linux / macOS
+          sha256sum --ignore-missing -c SHA256SUMS.txt
+
+          # Windows PowerShell
+          Get-FileHash .\proofscratch-windows-x64.zip -Algorithm SHA256
+          ```
+
+          See `CHANGELOG.md` for full release details.
+          EOF
+          sed -i "s|\${GITHUB_REF_NAME}|${GITHUB_REF_NAME}|g" release-notes.md
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "ProofScratch ${GITHUB_REF_NAME}" \
-            --generate-notes
+            --notes-file release-notes.md

@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for ProofScratch (Lean 4.33.1 + Flutter 3.50.1 Web + Node 22)
-# Zero Mathlib, zero npm dependencies, SHA-256 verified SDK downloads, 100% offline Web UI.
+# Zero Mathlib, zero npm dependencies, SHA-256 verified elan & Flutter SDK downloads, offline Web UI.
 
 # Stage 1: Build Lean 4.33.1 proofscratch-engine & .olean files
 FROM debian:bookworm-slim AS lean-builder
@@ -35,8 +35,12 @@ RUN set -eu; \
     elan toolchain install "${TC}"; \
     elan default "${TC}"; \
     TC_DIR="$(printf '%s' "${TC}" | sed 's|/|--|g; s|:|---|g')"; \
-    mkdir -p /opt/lean-sysroot; \
-    cp -a "/opt/elan/toolchains/${TC_DIR}/lib" /opt/lean-sysroot/lib
+    TC_LIB="/opt/elan/toolchains/${TC_DIR}/lib"; \
+    mkdir -p /opt/lean-sysroot/lib/lean; \
+    cp -a "${TC_LIB}"/*.so* /opt/lean-sysroot/lib/ 2>/dev/null || true; \
+    cp -a "${TC_LIB}/lean"/*.so* /opt/lean-sysroot/lib/lean/ 2>/dev/null || true; \
+    cp -a "${TC_LIB}/lean"/Init.olean* /opt/lean-sysroot/lib/lean/; \
+    (cd "${TC_LIB}/lean" && find Init -type f -name '*.olean*' -exec cp --parents -a {} /opt/lean-sysroot/lib/lean/ \;)
 
 COPY lean/ProofScratch.lean ./
 COPY lean/ProofScratch ./ProofScratch
@@ -91,11 +95,17 @@ COPY server/package.json server/index.mjs server/leanWorker.mjs server/workerPoo
 COPY --from=flutter-builder /build/app/build/web /app/app/build/web
 COPY CREDITS.md LICENSE NOTICE /app/
 
-RUN mkdir -p /tmp/proofscratch && chown -R node:node /app /tmp/proofscratch
+# Keep /app and /opt/lean-sysroot root-owned (read-only for node); only /tmp/proofscratch is writable
+RUN mkdir -p /tmp/proofscratch && chown -R node:node /tmp/proofscratch
 USER node
 
-# Build-time smoke test: confirm shared libs & .oleans load cleanly as non-root user
-RUN echo '{"id":"smoke","cmd":"ping"}' | /app/lean/.lake/build/bin/proofscratch-engine | grep -q '"pong":true'
+# Build-time smoke test: confirm shared libs & Init-only .oleans load and kernel-verify as non-root user
+RUN printf '%s\n%s\n' '{"id":"smoke-ping","cmd":"ping"}' '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' \
+    | /app/lean/.lake/build/bin/proofscratch-engine \
+    | tee /tmp/proofscratch/smoke.out \
+    | grep -q '"pong":true' \
+    && grep -q '"kernelVerified":true' /tmp/proofscratch/smoke.out \
+    && rm -f /tmp/proofscratch/smoke.out
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '8080') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

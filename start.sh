@@ -104,13 +104,13 @@ if [ "$MODE" = "desktop" ]; then
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "[ProofScratch] Node.js 20+ not found on PATH. Install Node.js or run ./start.sh --desktop." >&2
+  echo "[ProofScratch] Node.js 22+ not found on PATH. Install Node.js 22 LTS or run ./start.sh --desktop." >&2
   exit 1
 fi
 
 NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
-if [ "$NODE_MAJOR" -lt 20 ]; then
-  echo "[ProofScratch] Node.js >= 20 is required (detected major version: $NODE_MAJOR)." >&2
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "[ProofScratch] Node.js >= 22 is required (detected major version: $NODE_MAJOR)." >&2
   exit 1
 fi
 

@@ -128,10 +128,10 @@ if ($Desktop) {
   exit 0
 }
 
-# 4. Web / LAN Server mode: verify Node.js >= 20 and offline Flutter Web bundle
+# 4. Web / LAN Server mode: verify Node.js >= 22 and offline Flutter Web bundle
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Host '[ProofScratch] Node.js 20+ not found on PATH.' -ForegroundColor Red
-  Write-Host 'Install Node.js from https://nodejs.org/ or run .\start.ps1 -Desktop (zero Node needed).'
+  Write-Host '[ProofScratch] Node.js 22+ not found on PATH.' -ForegroundColor Red
+  Write-Host 'Install Node.js 22 LTS from https://nodejs.org/ or run .\start.ps1 -Desktop (zero Node needed).'
   exit 1
 }
 
@@ -140,8 +140,8 @@ $ErrorActionPreference = 'Continue'
 $nodeMajorRaw = (& node -p "process.versions.node.split('.')[0]" 2>$null)
 $ErrorActionPreference = $prevEap
 $nodeMajor = 0
-if (-not [int]::TryParse(($nodeMajorRaw | Out-String).Trim(), [ref]$nodeMajor) -or $nodeMajor -lt 20) {
-  Write-Host "[ProofScratch] Node.js >= 20 is required (detected major version: $nodeMajor)." -ForegroundColor Red
+if (-not [int]::TryParse(($nodeMajorRaw | Out-String).Trim(), [ref]$nodeMajor) -or $nodeMajor -lt 22) {
+  Write-Host "[ProofScratch] Node.js >= 22 is required (detected major version: $nodeMajor)." -ForegroundColor Red
   exit 1
 }
 
