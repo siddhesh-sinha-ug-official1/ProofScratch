@@ -5,7 +5,7 @@
   its minimal Init-only Lean 4 runtime sysroot (no elan or Node.js needed).
 #>
 param(
-  [string]$Version = '1.2.0',
+  [string]$Version = '1.3.0',
   [string]$OutDir = '',
   [switch]$SkipBuild
 )
