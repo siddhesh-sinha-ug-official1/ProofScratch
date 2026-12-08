@@ -7,6 +7,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
 import { createProofScratchServer } from './index.mjs';
+import { LeanWorker } from './leanWorker.mjs';
 import { WorkerPool } from './workerPool.mjs';
 
 function makeMockWorker(id, { delayMs = 20, handler = null } = {}) {
@@ -407,4 +408,107 @@ test('HTTP Security: Fly-Client-IP validation & aborted POST cleans ipInFlight',
     await appFly.close();
     pool.shutdown();
   }
+});
+
+test('HTTP Recovery & Observability: /api/health recovers after transient warm-up failure, exposes 504 in prod & /api/metrics', async () => {
+  let failPacksOnce = true;
+  const pool = new WorkerPool({
+    size: 1,
+    workerFactory: (idx) =>
+      makeMockWorker(idx, {
+        delayMs: 5,
+        handler: async (payload) => {
+          if (payload.cmd === 'packs') {
+            if (failPacksOnce) {
+              failPacksOnce = false;
+              throw new Error('transient packs error');
+            }
+            return { ok: true, leanVersion: '4.33.1', packs: [{ id: 'nng4', worlds: [] }] };
+          }
+          if (payload.worldId === 'slow_timeout') {
+            const err = new Error('Lean evaluation timed out after 4000ms');
+            err.code = 'LEAN_TIMEOUT';
+            err.statusCode = 504;
+            throw err;
+          }
+          if (payload.worldId === 'internal_lean_err') {
+            return { ok: false, error: 'Internal Lean evaluation error: boom' };
+          }
+          return { ok: true, solved: true, kernelVerified: true, sorryCount: 0, errors: [], goals: [] };
+        },
+      }),
+  });
+  await pool.start();
+
+  const app = createProofScratchServer({
+    host: '127.0.0.1',
+    port: 0,
+    pool,
+    isProd: true,
+    quiet: true,
+  });
+  const { port } = await app.start({ waitForWarm: true });
+  try {
+    // 1. After warm-up pack failure, /api/health must return 503 (never 500 ReferenceError) and trigger background pack reload
+    const h1 = await rawRequest(port, { path: '/api/health' });
+    assert.equal(h1.status, 503);
+    const b1 = JSON.parse(h1.buf.toString('utf8'));
+    assert.equal(b1.ok, false);
+
+    // Wait briefly for triggered background reload to populate cachedPacks
+    await new Promise((r) => setTimeout(r, 40));
+    const h2 = await rawRequest(port, { path: '/api/health' });
+    assert.equal(h2.status, 200);
+    assert.equal(JSON.parse(h2.buf.toString('utf8')).ok, true);
+
+    // 2. Production 504 preserves user-safe timeout message; internal Lean error maps to masked 500
+    const t504 = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'slow_timeout', levelId: 1, steps: [] }),
+    });
+    assert.equal(t504.status, 504);
+    assert.match(JSON.parse(t504.buf.toString('utf8')).error, /timed out/i);
+
+    const lean500 = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'internal_lean_err', levelId: 1, steps: [] }),
+    });
+    assert.equal(lean500.status, 500);
+    assert.equal(JSON.parse(lean500.buf.toString('utf8')).error, 'Internal server error');
+
+    // 3. Successful eval updates /api/metrics counters & latency stats
+    const ok = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: [] }),
+    });
+    assert.equal(ok.status, 200);
+
+    const mRes = await rawRequest(port, { path: '/api/metrics' });
+    assert.equal(mRes.status, 200);
+    const mBody = JSON.parse(mRes.buf.toString('utf8'));
+    assert.equal(mBody.ok, true);
+    assert.equal(mBody.eval.total, 3);
+    assert.equal(mBody.eval.solved, 1);
+    assert.equal(mBody.eval.timeouts, 1);
+    assert.equal(mBody.eval.errors, 2);
+    assert.ok(mBody.eval.latencyMs.samples >= 3);
+  } finally {
+    await app.close();
+    pool.shutdown();
+  }
+});
+
+test('LeanWorker enforces 64 KiB stdin request limit before spawning', async () => {
+  const worker = new LeanWorker({ workerId: 99 });
+  await assert.rejects(
+    () => worker.send({ cmd: 'eval', pad: 'x'.repeat(70000) }),
+    (err) => err?.statusCode === 413 && /64 KiB/i.test(err.message)
+  );
+  worker.shutdown();
 });
