@@ -116,12 +116,14 @@ jobs:
             Copy-Item $_.FullName $destFile
           }
 
-          # Clean-environment standalone smoke test (no ELAN_HOME, no elan on PATH)
+          # Clean-environment standalone smoke test (no ELAN_HOME, no elan on PATH, BOM-free stdin file)
+          $smokeIn = Join-Path $env:RUNNER_TEMP 'ps-smoke-in.ndjson'
+          [System.IO.File]::WriteAllBytes($smokeIn, [System.Text.Encoding]::ASCII.GetBytes('{"id":"smoke-ping","cmd":"ping"}' + "`n" + '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' + "`n"))
           $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = "$stage\lean\.lake\build\bin\proofscratch-engine.exe"
+          $psi.FileName = 'cmd.exe'
+          $psi.Arguments = "/c `"`"$stage\lean\.lake\build\bin\proofscratch-engine.exe`" < `"$smokeIn`"`""
           $psi.WorkingDirectory = "$stage\lean"
           $psi.UseShellExecute = $false
-          $psi.RedirectStandardInput = $true
           $psi.RedirectStandardOutput = $true
           $psi.RedirectStandardError = $true
           $psi.EnvironmentVariables.Clear()
@@ -130,17 +132,14 @@ jobs:
           $psi.EnvironmentVariables['LEAN_SYSROOT'] = $sysroot
           $psi.EnvironmentVariables['LEAN_PATH'] = "$stage\lean\.lake\build\lib\lean;$sysroot\lib\lean"
           $proc = [System.Diagnostics.Process]::Start($psi)
-          $ready = $proc.StandardOutput.ReadLine()
-          $writer = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding($false)))
-          $writer.WriteLine('{"id":"smoke","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}')
-          $writer.Flush()
-          $evalOut = $proc.StandardOutput.ReadLine()
-          $writer.Close()
+          $stdout = $proc.StandardOutput.ReadToEnd()
+          $stderr = $proc.StandardError.ReadToEnd()
           $proc.WaitForExit(15000) | Out-Null
-          if ($proc.ExitCode -ne 0 -or ($evalOut -notmatch '"kernelVerified":true')) {
-            throw "Standalone Windows smoke test failed! exit=$($proc.ExitCode) ready=$ready out=$evalOut err=$($proc.StandardError.ReadToEnd())"
+          Remove-Item -Force -ErrorAction SilentlyContinue $smokeIn
+          if ($proc.ExitCode -ne 0 -or ($stdout -notmatch '"pong":true') -or ($stdout -notmatch '"kernelVerified":true')) {
+            throw "Standalone Windows smoke test failed! exit=$($proc.ExitCode) out=$stdout err=$stderr"
           }
-          Write-Output "Standalone Windows smoke test PASSED (zero elan): $ready"
+          Write-Output "Standalone Windows smoke test PASSED (zero elan)."
 
           Copy-Item 'LICENSE', 'NOTICE', 'CREDITS.md', 'README.md' $stage
           Compress-Archive -Path $stage -DestinationPath "proofscratch-windows-x64.zip" -Force
@@ -174,7 +173,7 @@ jobs:
             LEAN_PATH="$STAGE/lean/.lake/build/lib/lean:$SYSROOT/lib/lean" \
             LD_LIBRARY_PATH="$SYSROOT/lib/lean:$SYSROOT/lib" \
             "$STAGE/lean/.lake/build/bin/proofscratch-engine" <<< '{"id":"smoke","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}')"
-          echo "$SMOKE_OUT" | grep -q '"kernelVerified":true'
+          grep -q '"kernelVerified":true' <<< "$SMOKE_OUT"
           echo "Standalone Linux smoke test PASSED (zero elan)."
 
           cp LICENSE NOTICE CREDITS.md README.md "$STAGE/"
