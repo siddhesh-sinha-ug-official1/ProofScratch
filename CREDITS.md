@@ -17,5 +17,6 @@
 - **Lean 4 Game Server (`lean4game`)** — created by the Heinrich Heine University Düsseldorf ADAM team ([`leanprover-community/lean4game`](https://github.com/leanprover-community/lean4game), **Apache-2.0**).
 - **Flutter & Dart** — Google and open-source contributors ([`flutter/flutter`](https://github.com/flutter/flutter), **BSD-3-Clause**).
 - **Scratch 3.0** — interlocking puzzle-block visual language pioneered by the MIT Media Lab Lifelong Kindergarten Group ([`scratchfoundation/scratch-blocks`](https://github.com/scratchfoundation/scratch-blocks), **Apache-2.0**).
+- **DejaVu Fonts (v2.37)** — open-source Unicode sans & monospace fonts bundled locally in `app/assets/fonts/` for 100% offline mathematical notation rendering ([`dejavu-fonts/dejavu-fonts`](https://github.com/dejavu-fonts/dejavu-fonts), see [`app/assets/fonts/DEJAVU_LICENSE.txt`](app/assets/fonts/DEJAVU_LICENSE.txt)).
 
 Every single level in ProofScratch (all **5 games, 25 worlds, 158 levels**) is genuinely verified at runtime by the **Lean 4.33.1 kernel** with zero `sorry` placeholders and zero custom axioms.

@@ -24,7 +24,11 @@ const BINARY_EXTS = new Set([
 // Build patterns dynamically where helpful so this file stays self-clean
 const DRIVE_PATH_RE = /\b[A-Za-z]:[/\\]/;
 const USER_DIR_RE = /[/\\](?:Users|home)[/\\][^/\\\s"'`]+[/\\]/i;
-const PERSONAL_HANDLE_RE = new RegExp(['Si', 'dd_'].join(''), 'i');
+// Optional comma-separated extra substrings to block locally (e.g. HYGIENE_BLOCKLIST=myhandle)
+const EXTRA_BLOCKLIST = (process.env.HYGIENE_BLOCKLIST || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const SECRET_PATTERNS = [
   { name: 'private-key', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/ },
   { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
@@ -151,15 +155,20 @@ function main() {
     const content = fs.readFileSync(abs, 'utf8');
     const lines = content.split(/\r?\n/);
 
-    // Always block personal workstation handle across every text file (even docs)
-    for (let i = 0; i < lines.length; i++) {
-      if (PERSONAL_HANDLE_RE.test(lines[i])) {
-        violations.push(`${rel}:${i + 1}: personal-handle — personal user handle leaked`);
+    // Optional local blocklist via HYGIENE_BLOCKLIST env var (never hardcoded in repo)
+    if (EXTRA_BLOCKLIST.length > 0) {
+      for (let i = 0; i < lines.length; i++) {
+        const lower = lines[i].toLowerCase();
+        for (const token of EXTRA_BLOCKLIST) {
+          if (lower.includes(token.toLowerCase())) {
+            violations.push(`${rel}:${i + 1}: blocklist — matched local HYGIENE_BLOCKLIST entry`);
+          }
+        }
       }
     }
 
-    // Skip only this scanner's own regex definitions; scan all other files including docs/designs/
-    if (rel === 'scripts/check_hygiene.mjs') {
+    // Skip only this scanner's own regex definitions & third-party font license text
+    if (rel === 'scripts/check_hygiene.mjs' || rel === 'app/assets/fonts/DEJAVU_LICENSE.txt') {
       continue;
     }
 

@@ -17,13 +17,14 @@ Before opening a pull request, run all four verification gates locally:
 cd lean && lake build
 
 # 2. Run Node HTTP/pool unit tests + 158-level Lean E2E + 158/158 Peek Lean compilation
-npm --prefix server test
+node --test server/test-server.mjs
+node server/test-e2e.mjs
 
-# 3. Verify Flutter formatting, strict static analysis, and all 7 unit/widget suites
+# 3. Verify Flutter formatting, strict static analysis (zero infos/warnings), and all unit/widget suites
 cd app
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test
-dart analyze
+dart analyze --fatal-infos
 flutter test
 
 # 4. Run the repository hygiene & leak scanner (0 violations)

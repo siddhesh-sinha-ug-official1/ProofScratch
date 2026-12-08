@@ -23,3 +23,11 @@ Upstream & Third-Party Attribution (Apache-2.0 Section 4)
    Notice: ProofScratch embeds and invokes the Lean 4.33.1 elaborator and
    kernel API (`Lean.Meta`, `Lean.Elab`, `Lean.addDecl`, `Lean.collectAxioms`)
    for genuine kernel verification of all proofs.
+
+3. DejaVu Fonts (v2.37)
+   Repository: https://github.com/dejavu-fonts/dejavu-fonts
+   License: Bitstream Vera Fonts Copyright / Arev Fonts Copyright / Public Domain
+   Notice: Bundled offline in `app/assets/fonts/` (`DejaVuSans`, `DejaVuSansMono`)
+   for complete air-gapped Unicode mathematics glyph coverage (`⊢`, `ℕ`, `ℝ`,
+   `→`, `←`, `∀`, `∃`, `∪`, `∩`, `⌫`). Full font license text is included at
+   `app/assets/fonts/DEJAVU_LICENSE.txt`.

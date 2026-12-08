@@ -13,8 +13,8 @@ ProofScratch evaluates untrusted proof block trees submitted by users over local
 4. **Network & Proxy Isolation:**
    - `RemoteHttpBackend` enforces `https://` for all public non-LAN domains (`http://` is permitted only for loopback and RFC-1918 local networks).
    - `server/index.mjs` trusts `Fly-Client-IP` / `X-Forwarded-For` headers strictly when `TRUST_PROXY` is explicitly set AND the TCP peer socket is an authorized loopback / Fly internal address.
-   - Child Lean processes launch with an explicit allowlisted environment (no full `process.env` inheritance).
-   - Production web bundles compile with `--no-web-resources-cdn` (zero runtime external CDN dependencies) and serve with strict `Content-Security-Policy` headers.
+   - The Node bridge (`server/leanWorker.mjs`) launches child Lean processes with an explicit allowlisted environment (no full `process.env` inheritance).
+   - Production web bundles compile with `--no-web-resources-cdn` and bundle offline DejaVu Unicode math fonts locally (zero runtime external CDN requests) under strict `Content-Security-Policy` headers (`connect-src 'self'`).
 
 ## Reporting a Vulnerability
 

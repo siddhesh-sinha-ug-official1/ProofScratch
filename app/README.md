@@ -12,9 +12,9 @@ Cross-platform Flutter frontend (Web, Windows, macOS, Linux, Android, iOS) for *
 # Install dependencies strictly from pubspec.lock
 flutter pub get --enforce-lockfile
 
-# Verify formatting and strict static analysis (zero warnings)
+# Verify formatting and strict static analysis (zero errors, warnings, or infos)
 dart format --output=none --set-exit-if-changed lib test
-dart analyze
+dart analyze --fatal-infos
 
 # Run unit and widget test suites
 flutter test
