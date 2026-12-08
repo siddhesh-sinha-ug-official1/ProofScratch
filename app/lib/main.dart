@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
 import 'ui/core/theme.dart';
@@ -86,8 +86,8 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('🧩', style: TextStyle(fontSize: 20)),
-                    SizedBox(width: 6),
+                    Icon(Icons.extension_rounded, size: 22),
+                    SizedBox(width: 7),
                     Flexible(
                       child: Text(
                         kAppName,

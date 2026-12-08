@@ -262,7 +262,9 @@ class ProofRepository {
       },
       if (_config != null) 'config': _config!.toJson(),
     };
-    _writeChain = _writeChain.then((_) => _storage.saveState(snapshot));
+    _writeChain = _writeChain
+        .catchError((Object _) {})
+        .then((_) => _storage.saveState(snapshot));
     return _writeChain;
   }
 

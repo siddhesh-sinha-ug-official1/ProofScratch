@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/app_config.dart';
 import '../../../../domain/models/game_models.dart';
@@ -245,7 +245,7 @@ class _GamePackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = ScratchPalette.accentForPack(pack.id);
     final accentInk = ScratchPalette.accentInkForPack(pack.id);
-    final icon = ScratchPalette.iconForPack(pack.id);
+    final iconData = ScratchPalette.packIconData(pack.id);
     final total = pack.totalLevels;
     final pct = total == 0 ? 0.0 : (solved / total).clamp(0.0, 1.0);
 
@@ -278,9 +278,10 @@ class _GamePackCard extends StatelessWidget {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Center(
-                              child: Text(
-                                icon,
-                                style: const TextStyle(fontSize: 22),
+                              child: Icon(
+                                iconData,
+                                size: 24,
+                                color: accentInk,
                               ),
                             ),
                           ),

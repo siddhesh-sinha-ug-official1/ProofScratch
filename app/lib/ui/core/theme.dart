@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/step_node.dart';
 
@@ -135,19 +135,57 @@ class ScratchPalette {
         _ => motionBorder,
       };
 
+  static IconData packIconData(String packId) => switch (packId) {
+        'nng4' => Icons.calculate_rounded,
+        'set_theory' => Icons.donut_large_rounded,
+        'logic' => Icons.bolt_rounded,
+        'linalg' => Icons.square_foot_rounded,
+        'real_analysis' => Icons.show_chart_rounded,
+        _ => Icons.extension_rounded,
+      };
+
+  static IconData worldIconData(String worldId) => switch (worldId) {
+        'tutorial' => Icons.explore_rounded,
+        'addition' => Icons.add_circle_outline_rounded,
+        'multiplication' => Icons.close_rounded,
+        'power' => Icons.superscript_rounded,
+        'implication' => Icons.arrow_forward_rounded,
+        'algorithm' => Icons.memory_rounded,
+        'adv_addition' => Icons.functions_rounded,
+        'less_or_equal' => Icons.balance_rounded,
+        'adv_multiplication' => Icons.workspace_premium_rounded,
+        'subset' => Icons.filter_tilt_shift_rounded,
+        'complement' => Icons.contrast_rounded,
+        'intersection' => Icons.join_inner_rounded,
+        'union' => Icons.join_full_rounded,
+        'demorgan' => Icons.account_tree_rounded,
+        'logic_imp' => Icons.east_rounded,
+        'logic_and' => Icons.merge_type_rounded,
+        'logic_or' => Icons.call_split_rounded,
+        'logic_neg' => Icons.block_rounded,
+        'vector_spaces' => Icons.north_east_rounded,
+        'subspaces' => Icons.layers_rounded,
+        'linear_maps' => Icons.swap_horiz_rounded,
+        'inner_products' => Icons.architecture_rounded,
+        'inequalities' => Icons.straighten_rounded,
+        'sequences' => Icons.timeline_rounded,
+        'limit_laws' => Icons.trending_up_rounded,
+        _ => Icons.public_rounded,
+      };
+
   static String iconForPack(String packId) => switch (packId) {
-        'nng4' => '🔢',
-        'set_theory' => '⭕',
-        'logic' => '⚡',
-        'linalg' => '📐',
-        'real_analysis' => '📈',
-        _ => '🧩',
+        'nng4' => 'ℕ',
+        'set_theory' => '∪',
+        'logic' => '→',
+        'linalg' => '•',
+        'real_analysis' => 'ℝ',
+        _ => '⊢',
       };
 }
 
 const TextStyle mathMonoStyle = TextStyle(
-  fontFamily: 'Consolas',
-  fontFamilyFallback: ['Cascadia Code', 'JetBrains Mono', 'Menlo', 'monospace'],
+  fontFamily: 'DejaVuSansMono',
+  fontFamilyFallback: ['DejaVuSans', 'monospace'],
   fontWeight: FontWeight.w600,
 );
 
@@ -159,6 +197,7 @@ ThemeData buildProofScratchTheme() {
   );
   return ThemeData(
     useMaterial3: true,
+    fontFamily: 'DejaVuSans',
     colorScheme: scheme,
     scaffoldBackgroundColor: ScratchPalette.canvasBg,
     appBarTheme: const AppBarTheme(

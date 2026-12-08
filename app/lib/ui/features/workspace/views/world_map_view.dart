@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/game_models.dart';
 import '../../../core/theme.dart';
@@ -51,13 +51,26 @@ class WorldMapView extends StatelessWidget {
                         icon: const Icon(Icons.arrow_back, size: 17),
                         label: const Text('All Games'),
                       ),
-                      Text(
-                        '${ScratchPalette.iconForPack(pack.id)} ${pack.title}',
-                        style: const TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w900,
-                          color: ScratchPalette.inkDark,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            ScratchPalette.packIconData(pack.id),
+                            size: 24,
+                            color: accentInk,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              pack.title,
+                              style: const TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w900,
+                                color: ScratchPalette.inkDark,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -210,7 +223,21 @@ class _WorldCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Text(world.icon, style: const TextStyle(fontSize: 24)),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: unlocked ? 0.14 : 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    ScratchPalette.worldIconData(world.id),
+                    size: 20,
+                    color: unlocked
+                        ? ScratchPalette.accentInkForPack(pack.id)
+                        : ScratchPalette.inkMuted,
+                  ),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -366,8 +393,13 @@ class _LevelPill extends StatelessWidget {
                       color: Colors.white,
                     )
                   else if (level.isBoss)
-                    const Text('👑 ', style: TextStyle(fontSize: 12)),
-                  if (!unlocked || solved) const SizedBox(width: 4),
+                    const Icon(
+                      Icons.workspace_premium_rounded,
+                      size: 14,
+                      color: Colors.white,
+                    ),
+                  if (!unlocked || solved || level.isBoss)
+                    const SizedBox(width: 4),
                   Flexible(
                     child: Text(
                       'L${level.id} ${level.title}',

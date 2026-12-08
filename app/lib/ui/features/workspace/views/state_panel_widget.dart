@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/step_node.dart';
 import '../../../core/goal_diff.dart';
@@ -243,7 +243,11 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                       children: [
                         const Row(
                           children: [
-                            Text('🎉', style: TextStyle(fontSize: 22)),
+                            Icon(
+                              Icons.verified_rounded,
+                              size: 24,
+                              color: ScratchPalette.finishFill,
+                            ),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -305,7 +309,11 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('💡', style: TextStyle(fontSize: 18)),
+                        const Icon(
+                          Icons.lightbulb_outline_rounded,
+                          size: 19,
+                          color: ScratchPalette.warnInk,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -339,7 +347,14 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('✨ ', style: TextStyle(fontSize: 14)),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 1, right: 6),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 16,
+                            color: ScratchPalette.motionFill,
+                          ),
+                        ),
                         Expanded(
                           child: Text(
                             lv.unlockBanner,
@@ -454,7 +469,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                           ],
                         )
                       : const Text(
-                          'All goals in this branch are proved! 🎉',
+                          'All goals in this branch are proved! ✓',
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/app_config.dart';
 import '../../../../domain/models/backend_config.dart';
@@ -72,11 +72,19 @@ class _SetupScreenState extends State<SetupScreen> {
       return;
     }
     _lastSyncedConfig = cfg;
-    _mode = cfg.mode;
-    _elanCtrl.text = cfg.elanHome;
-    _toolchainCtrl.text = friendlyToolchainName(cfg.toolchainName);
-    _projectCtrl.text = cfg.leanProjectDir;
-    _remoteCtrl.text = cfg.remoteUrl;
+    void applySync() {
+      _mode = cfg.mode;
+      _elanCtrl.text = cfg.elanHome;
+      _toolchainCtrl.text = friendlyToolchainName(cfg.toolchainName);
+      _projectCtrl.text = cfg.leanProjectDir;
+      _remoteCtrl.text = cfg.remoteUrl;
+    }
+
+    if (mounted) {
+      setState(applySync);
+    } else {
+      applySync();
+    }
   }
 
   @override
@@ -203,7 +211,11 @@ class _SetupScreenState extends State<SetupScreen> {
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: const Center(
-                              child: Text('🧩', style: TextStyle(fontSize: 23)),
+                              child: Icon(
+                                Icons.extension_rounded,
+                                size: 26,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
