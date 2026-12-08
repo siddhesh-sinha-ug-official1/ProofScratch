@@ -1,7 +1,9 @@
 /-
   ProofScratch.Packs.Logic
   Game Pack 3: A Lean Intro to Logic (4 Worlds, 20 Levels).
-  Propositional and classical logic (`→`, `∧`, `∨`, `¬`, `False`, `Classical.em`).
+  Independent propositional and classical logic (`→`, `∧`, `∨`, `¬`, `False`, `Classical.em`)
+  tactic curriculum inspired by Mark Fischer's "A Lean Intro to Logic"
+  (Trequetrum/lean4game-logic, MIT).
 -/
 import ProofScratch.GameSchema
 

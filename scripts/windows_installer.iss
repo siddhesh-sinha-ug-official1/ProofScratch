@@ -3,7 +3,7 @@
 ; upgrades in place while preserving user progress in %APPDATA%\ProofScratch.
 
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.1"
 #endif
 
 #ifndef StageDir

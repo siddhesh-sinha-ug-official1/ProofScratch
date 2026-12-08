@@ -2,6 +2,15 @@
 
 All notable changes to ProofScratch are documented in this file.
 
+## [1.3.1] - 2026-12-08
+
+### Fixed
+
+- **Docker CI Build:** Copied `lean/ProofScratchConsistency.lean` into Stage 1 of `Dockerfile` so `lake build` compiles all default targets cleanly, and parameterized `FLUTTER_BUILD_PLATFORM` to eliminate the BuildKit platform warning.
+- **Windows Installer Release Asset:** Fixed the artifact upload path in `.github/workflows/release.yml` so `proofscratch-windows-x64-setup.exe` is uploaded, checksummed in `SHA256SUMS.txt`, and published alongside the portable archives on GitHub Releases.
+- **Bundled Font License Registration:** Declared `assets/fonts/DEJAVU_LICENSE.txt` in `app/pubspec.yaml`, registered it with Flutter's `LicenseRegistry` (`View Licenses`), and verified its presence in offline Web CI builds.
+- **License & Attribution Audit:** Corrected upstream SPDX license labels (`djvelleman/STG4` and `leanprover-community/lean4game` as `GPL-3.0`, `ZRTMRH/LinearAlgebraGame` and `Trequetrum/lean4game-logic` as `MIT`), expanded per-game/per-world author credits and clean-room provenance notes, and added an explicit Scratch Foundation trademark non-affiliation notice across `CREDITS.md`, `NOTICE`, Lean pack headers, and the in-app Credits dialog.
+
 ## [1.3.0] - 2026-12-08
 
 ### Added

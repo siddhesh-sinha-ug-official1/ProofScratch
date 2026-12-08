@@ -1,4 +1,5 @@
 # Multi-stage Dockerfile for ProofScratch (Lean 4 + Flutter Web + Node 22)
+ARG FLUTTER_BUILD_PLATFORM=linux/amd64
 
 # Stage 1: Build Lean proofscratch-engine & .olean files
 FROM debian:bookworm-slim AS lean-builder
@@ -42,12 +43,12 @@ RUN set -eu; \
     cp -a "${TC_LIB}/lean"/Init.olean* /opt/lean-sysroot/lib/lean/; \
     (cd "${TC_LIB}/lean" && find Init -type f -name '*.olean*' -exec cp --parents -a {} /opt/lean-sysroot/lib/lean/ \;)
 
-COPY lean/ProofScratch.lean ./
+COPY lean/ProofScratch.lean lean/ProofScratchConsistency.lean ./
 COPY lean/ProofScratch ./ProofScratch
 RUN lake build
 
 # Stage 2: Build offline Flutter Web production UI (linux/amd64 matches official Linux Flutter SDK)
-FROM --platform=linux/amd64 debian:bookworm-slim AS flutter-builder
+FROM --platform=${FLUTTER_BUILD_PLATFORM} debian:bookworm-slim AS flutter-builder
 ARG FLUTTER_VERSION=3.50.1
 ARG FLUTTER_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
 

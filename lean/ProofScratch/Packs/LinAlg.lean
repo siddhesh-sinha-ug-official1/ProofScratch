@@ -5,6 +5,10 @@
     World 2: Subspaces (5)
     World 3: Linear Maps & Kernel (5)
     World 4: Inner Products & Orthogonality (4)
+  Independent zero-Mathlib axiomatic curriculum inspired by Sheldon Axler's
+  "Linear Algebra Done Right" and the Duke University MATH+ Linear Algebra Game
+  (ZRTMRH/LinearAlgebraGame, MIT; Prof. Colleen Robles, Huiyu Chen, Adam Kern,
+  Justin Morrill, Letian Yang, Daniel Zhou, and the 2023 Lean 3 team).
 -/
 import ProofScratch.LinAlg
 import ProofScratch.GameSchema

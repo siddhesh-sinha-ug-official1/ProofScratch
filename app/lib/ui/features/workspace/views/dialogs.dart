@@ -369,14 +369,15 @@ Future<void> showCreditsDialog(
               ),
               const SizedBox(height: 6),
               const Text(
-                '• Lean 4 proof assistant by the Lean FRO (Apache-2.0)\n'
-                '• Natural Number Game 4 (NNG4) by Kevin Buzzard, Jon Eugster & contributors (Apache-2.0)\n'
-                '• Set Theory Game curriculum inspired by Daniel J. Velleman\n'
-                '• A Lean Intro to Logic inspired by the Lean 4 Logic Game\n'
-                '• Linear Algebra Game inspired by Sheldon Axler & HHU Lean Linear Algebra\n'
-                '• Real Analysis Game inspired by Alex Kontorovich & Stephen Abbott\n'
-                '• Lean 4 Game Server (adam.math.hhu.de) by Heinrich Heine University Düsseldorf\n'
-                '• Scratch 3.0 visual block design language by MIT Scratch Team',
+                '• Lean 4 proof assistant by Leonardo de Moura, Sebastian Ullrich, the Lean FRO & contributors (Apache-2.0)\n'
+                '• Natural Number Game 4 (NNG4) adapted under Apache-2.0 from Kevin Buzzard, Jon Eugster, Sian Carey, Ivan Farabella, Archie Browne & contributors, based on Lean 3 NNG by Kevin Buzzard & Mohammad Pedramfar (Apache-2.0)\n'
+                '• Set Theory Game: clean-room formalization inspired by Daniel J. Velleman (How to Prove It & djvelleman/STG4, GPL-3.0; no STG4 code or text copied)\n'
+                '• A Lean Intro to Logic: inspired by Mark Fischer (Trequetrum/lean4game-logic, MIT)\n'
+                '• Linear Algebra Game: inspired by Sheldon Axler & Duke MATH+ Linear Algebra Game led by Prof. Colleen Robles (ZRTMRH/LinearAlgebraGame, MIT)\n'
+                '• Real Analysis Game: inspired by Alex Kontorovich (RealAnalysisGame, Apache-2.0), Stephen Abbott & Terence Tao\n'
+                '• Lean 4 Game Server (adam.math.hhu.de): conceptual inspiration by Alexander Bentkamp, Jon Eugster, Patrick Massot & HHU ADAM (GPL-3.0; no lean4game code used)\n'
+                '• DejaVu Fonts (v2.37): bundled for offline Unicode math rendering (see View Licenses)\n'
+                '• Scratch visual block grammar inspired by MIT Media Lab & Scratch Foundation (scratch-blocks, Apache-2.0). Scratch is a trademark of the Scratch Foundation, which does not sponsor, endorse, or affiliate with ProofScratch.',
                 style: TextStyle(
                   fontSize: 13,
                   color: ScratchPalette.inkMuted,

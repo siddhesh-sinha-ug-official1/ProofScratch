@@ -209,6 +209,7 @@ jobs:
           test -f app/build/web/canvaskit/canvaskit.wasm
           test -f app/build/web/assets/assets/fonts/DejaVuSans.ttf
           test -f app/build/web/assets/assets/fonts/DejaVuSansMono.ttf
+          test -f app/build/web/assets/assets/fonts/DEJAVU_LICENSE.txt
           test -f app/build/web/flutter_bootstrap.js
           test -s app/build/web/main.dart.js
           grep -q '"useLocalCanvasKit":true' app/build/web/flutter_bootstrap.js

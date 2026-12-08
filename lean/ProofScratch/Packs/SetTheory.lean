@@ -1,7 +1,9 @@
 /-
   ProofScratch.Packs.SetTheory
   Game Pack 2: Set Theory Game (5 Worlds, 24 Levels).
-  Inspired by Daniel Velleman's Set Theory Game.
+  Clean-room zero-Mathlib predicate-set curriculum (MySet U := U → Prop).
+  Topic progression inspired by Daniel J. Velleman's "How to Prove It" and
+  djvelleman/STG4 (GPL-3.0); no STG4 source code or prose is copied.
 -/
 import ProofScratch.SetTheory
 import ProofScratch.GameSchema

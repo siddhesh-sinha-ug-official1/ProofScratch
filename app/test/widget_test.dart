@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -893,9 +894,25 @@ void main() {
         await tester.tap(find.text('Credits & License'));
         await tester.pumpAndSettle();
         expect(find.textContaining('Apache-2.0'), findsAtLeastNWidgets(1));
+        expect(find.textContaining('Mohammad Pedramfar'), findsOneWidget);
+        expect(find.textContaining('Mark Fischer'), findsOneWidget);
+        expect(find.textContaining('Colleen Robles'), findsOneWidget);
+        expect(find.textContaining('Scratch Foundation'), findsOneWidget);
         expect(find.text('View Licenses'), findsOneWidget);
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
+
+        registerBundledLicenses();
+        final dejavuEntries = await tester.runAsync(
+          () => LicenseRegistry.licenses
+              .where((entry) => entry.packages.contains('dejavu_fonts'))
+              .toList(),
+        );
+        expect(dejavuEntries, isNotNull);
+        expect(dejavuEntries!, isNotEmpty);
+        final dejavuText =
+            dejavuEntries.first.paragraphs.map((p) => p.text).join('\n');
+        expect(dejavuText, contains('Bitstream Vera'));
       },
     );
 

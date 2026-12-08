@@ -1,7 +1,10 @@
 /-
   ProofScratch.Packs.NNG4
   Game Pack 1: Natural Number Game 4 (9 Worlds, 78 Levels).
-  Adapted from leanprover-community/NNG4 (Kevin Buzzard & Jon Eugster, Apache-2.0).
+  Adapted under Apache-2.0 from leanprover-community/NNG4 (Kevin Buzzard, Jon Eugster,
+  Sian Carey, Ivan Farabella, Archie Browne & contributors, Apache-2.0) and the original
+  Lean 3 Natural Number Game (ImperialCollegeLondon/natural_number_game, Kevin Buzzard &
+  Mohammad Pedramfar, Apache-2.0) into an independent zero-Mathlib Lean 4 module.
   Each level scopes allowed tactics and rules so no level leaks its own proof.
 -/
 import ProofScratch.MyNat

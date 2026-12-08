@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
+import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
@@ -12,8 +15,23 @@ import 'ui/features/workspace/views/level_studio_view.dart';
 import 'ui/features/workspace/views/setup_screen.dart';
 import 'ui/features/workspace/views/world_map_view.dart';
 
+bool _bundledLicensesRegistered = false;
+
+void registerBundledLicenses({AssetBundle? bundle}) {
+  if (_bundledLicensesRegistered) return;
+  _bundledLicensesRegistered = true;
+  final effectiveBundle = bundle ?? rootBundle;
+  LicenseRegistry.addLicense(() async* {
+    final text = await effectiveBundle.loadString(
+      'assets/fonts/DEJAVU_LICENSE.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const <String>['dejavu_fonts'], text);
+  });
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  registerBundledLicenses();
   runApp(const ProofScratchApp());
 }
 

@@ -5,12 +5,18 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-Party Components and Notices:
 
-1. Natural Number Game 4 (NNG4)
-   https://github.com/leanprover-community/NNG4
-   Authors: Kevin Buzzard, Jon Eugster, and NNG4 contributors
-   License: Apache License, Version 2.0
-   The 9-world Peano arithmetic curriculum and progressive unlock structure
-   in lean/ProofScratch/Packs/NNG4.lean are adapted from NNG4.
+1. Natural Number Game (NNG & NNG4)
+   - https://github.com/leanprover-community/NNG4
+     Authors: Kevin Buzzard, Jon Eugster, Sian Carey, Ivan Farabella,
+     Archie Browne, and NNG4 contributors
+     License: Apache License, Version 2.0
+   - https://github.com/ImperialCollegeLondon/natural_number_game
+     Authors: Kevin Buzzard and Mohammad Pedramfar
+     License: Apache License, Version 2.0
+   The 9-world Peano arithmetic curriculum and progressive rule-unlock
+   structure in lean/ProofScratch/MyNat.lean, lean/ProofScratch/NNGTheorems.lean,
+   and lean/ProofScratch/Packs/NNG4.lean are adapted from NNG4 into an
+   independent zero-Mathlib Lean 4 formalization.
 
 2. Lean 4
    https://github.com/leanprover/lean4
@@ -29,4 +35,10 @@ Third-Party Components and Notices:
    License: Bitstream Vera Fonts Copyright / Arev Fonts Copyright / Public Domain
    Bundled in app/assets/fonts/ (DejaVuSans and DejaVuSansMono) for offline
    Unicode mathematics rendering. Full license text is located at
-   app/assets/fonts/DEJAVU_LICENSE.txt.
+   app/assets/fonts/DEJAVU_LICENSE.txt and registered in the in-app license page.
+
+Additional Notes:
+- See CREDITS.md for full per-game pedagogical inspirations (which involve no
+  copied or redistributed third-party source code).
+- Scratch is a trademark of the Scratch Foundation, which does not sponsor,
+  endorse, or affiliate with ProofScratch.

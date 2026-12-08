@@ -4,6 +4,10 @@
     World 1: Inequalities & Absolute Value (5)
     World 2: Constant & Shifted Sequences (5)
     World 3: Limit Laws & Squeeze Theorem (4)
+  Independent zero-Mathlib ordered-field and ε-N curriculum inspired by
+  Alex Kontorovich's "Real Analysis, The Game" (AlexKontorovich/RealAnalysisGame,
+  Apache-2.0, Rutgers Math 311H), Stephen Abbott's "Understanding Analysis", and
+  Terence Tao's "Analysis I".
 -/
 import ProofScratch.RealAnalysis
 import ProofScratch.GameSchema

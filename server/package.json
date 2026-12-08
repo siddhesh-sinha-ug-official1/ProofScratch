@@ -1,6 +1,6 @@
 {
   "name": "proofscratch-server",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Node 22 HTTP server and Lean 4 worker pool for ProofScratch",
   "type": "module",
