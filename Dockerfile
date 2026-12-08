@@ -101,9 +101,8 @@ USER node
 
 # Build-time smoke test: confirm shared libs & Init-only .oleans load and kernel-verify as non-root user
 RUN printf '%s\n%s\n' '{"id":"smoke-ping","cmd":"ping"}' '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' \
-    | /app/lean/.lake/build/bin/proofscratch-engine \
-    | tee /tmp/proofscratch/smoke.out \
-    | grep -q '"pong":true' \
+    | /app/lean/.lake/build/bin/proofscratch-engine > /tmp/proofscratch/smoke.out \
+    && grep -q '"pong":true' /tmp/proofscratch/smoke.out \
     && grep -q '"kernelVerified":true' /tmp/proofscratch/smoke.out \
     && rm -f /tmp/proofscratch/smoke.out
 
