@@ -1,7 +1,7 @@
 /-
   ProofScratch.Packs.Logic
-  Game Pack 3: A Lean Intro to Logic — 4 Worlds, 20 Kernel-Verified Levels.
-  Pure propositional & classical logic (`→`, `∧`, `∨`, `¬`, `False`, `Classical.em`).
+  Game Pack 3: A Lean Intro to Logic (4 Worlds, 20 Levels).
+  Propositional and classical logic (`→`, `∧`, `∨`, `¬`, `False`, `Classical.em`).
 -/
 import ProofScratch.GameSchema
 
@@ -56,7 +56,7 @@ def impLogicWorld : WorldSpec := {
       propName := ``p_log_1_1, binderNames := [`P]
       allowedTactics := ["intro", "exact"], allowedRules := []
       unlockBanner := "Unlocked: intro & exact"
-      hint := "intro h, exact h!"
+      hint := "Snap intro h, then exact h."
     },
     {
       packId := "logic", worldId := "logic_imp", id := 2, slug := "L2"
@@ -64,7 +64,7 @@ def impLogicWorld : WorldSpec := {
       propName := ``p_log_1_2, binderNames := [`P, `Q]
       allowedTactics := ["intro", "exact"], allowedRules := []
       unlockBanner := "Multiple intros"
-      hint := "intro hp, intro hq, exact hp!"
+      hint := "Snap intro hp, intro hq, then exact hp."
     },
     {
       packId := "logic", worldId := "logic_imp", id := 3, slug := "L3"
@@ -72,7 +72,7 @@ def impLogicWorld : WorldSpec := {
       propName := ``p_log_1_3, binderNames := [`P, `Q]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := []
       unlockBanner := "Unlocked: apply"
-      hint := "intro hp, intro hpq, apply hpq, exact hp!"
+      hint := "Snap intro hp, intro hpq, apply hpq, and exact hp."
     },
     {
       packId := "logic", worldId := "logic_imp", id := 4, slug := "L4"
@@ -80,7 +80,7 @@ def impLogicWorld : WorldSpec := {
       propName := ``p_log_1_4, binderNames := [`P, `Q, `R]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := []
       unlockBanner := "Chaining apply moves"
-      hint := "intro hpq, intro hqr, intro hp, apply hqr, apply hpq, exact hp!"
+      hint := "Snap intro hpq, intro hqr, intro hp, apply hqr, apply hpq, and exact hp."
     },
     {
       packId := "logic", worldId := "logic_imp", id := 5, slug := "L5", isBoss := true
@@ -88,7 +88,7 @@ def impLogicWorld : WorldSpec := {
       propName := ``p_log_1_5, binderNames := [`P, `Q, `R]
       allowedTactics := ["intro", "apply", "exact", "have"], allowedRules := []
       unlockBanner := "Unlocked: have (forward chaining)"
-      hint := "intro h1, intro h2, intro hp, apply h1 (gives 2 goals: P and Q — or exact h1 hp (h2 hp))!"
+      hint := "Snap intro h1, intro h2, intro hp, then exact h1 hp (h2 hp) (or apply h1 to split into P and Q)."
     }
   ]
 }
@@ -100,11 +100,11 @@ def andLogicWorld : WorldSpec := {
   levels := [
     {
       packId := "logic", worldId := "logic_and", id := 1, slug := "L1"
-      title := "Building P ∧ Q", subtitle := "Use C-block constructor to prove both sides of ∧."
+      title := "Building P ∧ Q", subtitle := "Split a ∧ goal into two branches with constructor."
       propName := ``p_log_2_1, binderNames := [`P, `Q]
       allowedTactics := ["intro", "constructor", "exact"], allowedRules := []
-      unlockBanner := "Unlocked: C-shaped constructor block!"
-      hint := "intro hp, intro hq, constructor -> branch 1 exact hp, branch 2 exact hq!"
+      unlockBanner := "Unlocked: C-shaped constructor block"
+      hint := "Snap intro hp, intro hq, constructor; solve branch 1 with exact hp and branch 2 with exact hq."
     },
     {
       packId := "logic", worldId := "logic_and", id := 2, slug := "L2"
@@ -112,7 +112,7 @@ def andLogicWorld : WorldSpec := {
       propName := ``p_log_2_2, binderNames := [`P, `Q]
       allowedTactics := ["intro", "cases", "exact"], allowedRules := []
       unlockBanner := "Unlocked: flat cases unpack on ∧"
-      hint := "intro h, cases h, exact h1!"
+      hint := "Snap intro h, cases h, then exact h1."
     },
     {
       packId := "logic", worldId := "logic_and", id := 3, slug := "L3"
@@ -120,7 +120,7 @@ def andLogicWorld : WorldSpec := {
       propName := ``p_log_2_3, binderNames := [`P, `Q]
       allowedTactics := ["intro", "cases", "exact"], allowedRules := []
       unlockBanner := "Practice: flat cases"
-      hint := "intro h, cases h, exact h2!"
+      hint := "Snap intro h, cases h, then exact h2."
     },
     {
       packId := "logic", worldId := "logic_and", id := 4, slug := "L4"
@@ -128,22 +128,22 @@ def andLogicWorld : WorldSpec := {
       propName := ``p_log_2_4, binderNames := [`P, `Q]
       allowedTactics := ["intro", "cases", "constructor", "exact"], allowedRules := []
       unlockBanner := "Combining cases + constructor"
-      hint := "intro h, cases h, constructor -> exact h2 in left, exact h1 in right!"
+      hint := "Snap intro h, cases h, constructor; put exact h2 in the left branch and exact h1 in the right."
     },
     {
       packId := "logic", worldId := "logic_and", id := 5, slug := "L5", isBoss := true
       title := "Boss: Associativity of ∧", subtitle := "Prove (P ∧ Q) ∧ R → P ∧ (Q ∧ R)."
       propName := ``p_log_2_5, binderNames := [`P, `Q, `R]
       allowedTactics := ["intro", "cases", "constructor", "exact"], allowedRules := []
-      unlockBanner := "Nested constructor C-blocks!"
-      hint := "intro h, cases h, cases h1, then nested constructor blocks!"
+      unlockBanner := "Nested constructor C-blocks"
+      hint := "Snap intro h, cases h, cases h1, then rebuild P ∧ (Q ∧ R) with nested constructor blocks."
     }
   ]
 }
 
 def orLogicWorld : WorldSpec := {
   id := "logic_or", title := "Disjunction (∨) World", shortTitle := "Or ∨"
-  description := "Master left, right, and 2-branch cases to prove distributivity."
+  description := "Prove disjunction and distributivity laws with left, right, and 2-branch cases."
   icon := "🔀", tier := 1, requires := ["logic_imp"]
   levels := [
     {
@@ -152,7 +152,7 @@ def orLogicWorld : WorldSpec := {
       propName := ``p_log_3_1, binderNames := [`P, `Q]
       allowedTactics := ["intro", "left", "exact"], allowedRules := []
       unlockBanner := "Unlocked: left block"
-      hint := "intro h, left, exact h!"
+      hint := "Snap intro h, left, and exact h."
     },
     {
       packId := "logic", worldId := "logic_or", id := 2, slug := "L2"
@@ -160,7 +160,7 @@ def orLogicWorld : WorldSpec := {
       propName := ``p_log_3_2, binderNames := [`P, `Q]
       allowedTactics := ["intro", "right", "exact"], allowedRules := []
       unlockBanner := "Unlocked: right block"
-      hint := "intro h, right, exact h!"
+      hint := "Snap intro h, right, and exact h."
     },
     {
       packId := "logic", worldId := "logic_or", id := 3, slug := "L3"
@@ -168,7 +168,7 @@ def orLogicWorld : WorldSpec := {
       propName := ``p_log_3_3, binderNames := [`P, `Q]
       allowedTactics := ["intro", "cases", "left", "right", "exact"], allowedRules := []
       unlockBanner := "Unlocked: 2-branch cases on ∨"
-      hint := "intro h, cases h: left branch right + exact h1; right branch left + exact h2!"
+      hint := "Snap intro h, cases h. In the left branch snap right and exact h1; in the right branch snap left and exact h2."
     },
     {
       packId := "logic", worldId := "logic_or", id := 4, slug := "L4"
@@ -176,31 +176,31 @@ def orLogicWorld : WorldSpec := {
       propName := ``p_log_3_4, binderNames := [`P, `Q, `R]
       allowedTactics := ["intro", "cases", "apply", "exact"], allowedRules := []
       unlockBanner := "Combining cases + apply"
-      hint := "intro hpq, intro hpr, intro hqr, cases hpq -> apply hpr/hqr + exact!"
+      hint := "Snap intro hpq, intro hpr, intro hqr, cases hpq; apply hpr in the first branch and hqr in the second."
     },
     {
       packId := "logic", worldId := "logic_or", id := 5, slug := "L5", isBoss := true
       title := "Boss: ∧ Distributes Over ∨", subtitle := "Prove P ∧ (Q ∨ R) → (P ∧ Q) ∨ (P ∧ R)."
       propName := ``p_log_3_5, binderNames := [`P, `Q, `R]
       allowedTactics := ["intro", "cases", "constructor", "left", "right", "exact"], allowedRules := []
-      unlockBanner := "Nested cases + constructor!"
-      hint := "intro h, cases h, cases h2 -> in each branch choose left/right, then constructor!"
+      unlockBanner := "Nested cases + constructor"
+      hint := "Snap intro h, cases h, cases h2. In each branch choose left or right, then rebuild the conjunction with constructor."
     }
   ]
 }
 
 def negationWorld : WorldSpec := {
   id := "logic_neg", title := "Negation & Classical World", shortTitle := "Negation ¬"
-  description := "Conquer False, ¬P, De Morgan's Law, and Double Negation Elimination."
+  description := "Work with False, ¬P, De Morgan's Law, and double negation elimination."
   icon := "⚡", tier := 2, requires := ["logic_and", "logic_or"]
   levels := [
     {
       packId := "logic", worldId := "logic_neg", id := 1, slug := "L1"
-      title := "Ex Falso Quodlibet", subtitle := "From False, anything follows!"
+      title := "Ex Falso Quodlibet", subtitle := "From False, anything follows."
       propName := ``p_log_4_1, binderNames := [`P]
       allowedTactics := ["intro", "cases", "contradiction"], allowedRules := []
-      unlockBanner := "Unlocked: cases on False (0 subgoals!)"
-      hint := "intro h, cases h!"
+      unlockBanner := "Unlocked: cases on False (0 subgoals)"
+      hint := "Snap intro h, then cases h."
     },
     {
       packId := "logic", worldId := "logic_neg", id := 2, slug := "L2"
@@ -208,7 +208,7 @@ def negationWorld : WorldSpec := {
       propName := ``p_log_4_2, binderNames := [`P]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := []
       unlockBanner := "Constructive double negation"
-      hint := "intro hp, intro hnp, apply hnp, exact hp!"
+      hint := "Snap intro hp, intro hnp, apply hnp, and exact hp."
     },
     {
       packId := "logic", worldId := "logic_neg", id := 3, slug := "L3"
@@ -216,7 +216,7 @@ def negationWorld : WorldSpec := {
       propName := ``p_log_4_3, binderNames := [`P, `Q]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := []
       unlockBanner := "Constructive contraposition"
-      hint := "intro hpq, intro hnq, intro hp, apply hnq, apply hpq, exact hp!"
+      hint := "Snap intro hpq, intro hnq, intro hp, apply hnq, apply hpq, and exact hp."
     },
     {
       packId := "logic", worldId := "logic_neg", id := 4, slug := "L4"
@@ -224,15 +224,15 @@ def negationWorld : WorldSpec := {
       propName := ``p_log_4_4, binderNames := [`P, `Q]
       allowedTactics := ["intro", "constructor", "left", "right", "apply", "exact"], allowedRules := []
       unlockBanner := "De Morgan's Law"
-      hint := "intro h, constructor -> in each branch intro hp/hq, apply h, left/right, exact!"
+      hint := "Snap intro h, constructor. In each branch intro hp/hq, apply h, choose left/right, and close with exact."
     },
     {
       packId := "logic", worldId := "logic_neg", id := 5, slug := "L5", isBoss := true
-      title := "Boss: Double Negation Elim", subtitle := "Prove ¬¬P → P using classical reasoning!"
+      title := "Boss: Double Negation Elim", subtitle := "Prove ¬¬P → P with classical reasoning."
       propName := ``p_log_4_5, binderNames := [`P]
       allowedTactics := ["intro", "apply", "exact", "cases", "have"], allowedRules := ["prop_em", "prop_by_contra"]
       unlockBanner := "Unlocked: prop_by_contra & prop_em (Classical Logic)"
-      hint := "intro h, apply prop_by_contra, exact h (or use prop_em P)!"
+      hint := "Snap intro h, apply prop_by_contra, and exact h (or split have hem := prop_em P with cases hem)."
     }
   ]
 }
@@ -240,7 +240,7 @@ def negationWorld : WorldSpec := {
 def logicPack : GamePack := {
   id := "logic"
   title := "A Lean Intro to Logic"
-  subtitle := "4 Worlds · 20 Kernel-Verified Levels (→, ∧, ∨, ¬, Classical Logic)"
+  subtitle := "Propositional connectives, negation, and classical reasoning."
   openNamespaces := [`ProofScratch.Packs.LogicPack]
   operators := []
   operatorSpecs := []

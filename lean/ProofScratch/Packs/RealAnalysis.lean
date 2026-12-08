@@ -1,9 +1,9 @@
 /-
   ProofScratch.Packs.RealAnalysis
-  Game Pack 5: Real Analysis — 3 Worlds, 14 Kernel-Verified Levels!
+  Game Pack 5: Real Analysis (3 Worlds, 14 Levels).
     World 1: Inequalities & Absolute Value (5)
     World 2: Constant & Shifted Sequences (5)
-    World 3: Limit Laws & Squeeze Theorem (4, Boss: Uniqueness of Limits!)
+    World 3: Limit Laws & Squeeze Theorem (4)
 -/
 import ProofScratch.RealAnalysis
 import ProofScratch.GameSchema
@@ -58,9 +58,7 @@ def raRules : List RuleMeta := [
   { id := "nat_le_succ_of_le", constName := ``RealAnal.nat_le_succ_of_le, label := "nat_le_succ_of_le", statement := "N ≤ n → N ≤ n + 1", arity := 1, category := "axiom" },
   { id := "nat_le_max_left", constName := ``RealAnal.nat_le_max_left, label := "nat_le_max_left", statement := "N1 ≤ max N1 N2", arity := 2, category := "axiom" },
   { id := "nat_le_max_right", constName := ``RealAnal.nat_le_max_right, label := "nat_le_max_right", statement := "N2 ≤ max N1 N2", arity := 2, category := "axiom" },
-  { id := "nat_le_trans", constName := ``RealAnal.nat_le_trans, label := "nat_le_trans", statement := "a ≤ b → b ≤ c → a ≤ c", arity := 2, category := "axiom" },
-  -- Proved theorems
-  { id := "abs_sub_self", constName := ``RealAnal.abs_sub_self, label := "abs_sub_self", statement := "|x - x| = 0", arity := 1 }
+  { id := "nat_le_trans", constName := ``RealAnal.nat_le_trans, label := "nat_le_trans", statement := "a ≤ b → b ≤ c → a ≤ c", arity := 2, category := "axiom" }
 ]
 
 private def seqL1Rules : List String := ["rsub_self", "rabs_zero"]
@@ -89,7 +87,7 @@ def ineqWorld : WorldSpec := {
       propName := ``p_ra_1_1, binderNames := [`ℝ, `_rf, `x]
       allowedTactics := ["exact", "apply"], allowedRules := ["rle_refl"]
       unlockBanner := "Unlocked: rle_refl"
-      hint := "exact rle_refl x!"
+      hint := "Snap exact rle_refl x."
     },
     {
       packId := "real_analysis", worldId := "inequalities", id := 2, slug := "L2"
@@ -97,7 +95,7 @@ def ineqWorld : WorldSpec := {
       propName := ``p_ra_1_2, binderNames := [`ℝ, `_rf, `x, `y, `z, `h1, `h2]
       allowedTactics := ["exact", "apply"], allowedRules := ["rle_refl", "rle_trans"]
       unlockBanner := "Unlocked: rle_trans"
-      hint := "exact rle_trans h1 h2!"
+      hint := "Snap exact rle_trans h1 h2."
     },
     {
       packId := "real_analysis", worldId := "inequalities", id := 3, slug := "L3"
@@ -105,7 +103,7 @@ def ineqWorld : WorldSpec := {
       propName := ``p_ra_1_3, binderNames := [`ℝ, `_rf, `x, `y, `h1, `h2]
       allowedTactics := ["exact", "apply"], allowedRules := ["rle_refl", "rle_trans", "rle_antisymm"]
       unlockBanner := "Unlocked: rle_antisymm"
-      hint := "exact rle_antisymm h1 h2!"
+      hint := "Snap exact rle_antisymm h1 h2."
     },
     {
       packId := "real_analysis", worldId := "inequalities", id := 4, slug := "L4"
@@ -113,7 +111,7 @@ def ineqWorld : WorldSpec := {
       propName := ``p_ra_1_4, ownTheoremName := some ``RealAnal.abs_sub_self, binderNames := [`ℝ, `_rf, `x]
       allowedTactics := ["rfl", "rw"], allowedRules := ["rsub_self", "rabs_zero"]
       unlockBanner := "Unlocked: rsub_self & rabs_zero"
-      hint := "rewrite rsub_self, rewrite rabs_zero, rfl!"
+      hint := "Rewrite rsub_self, rewrite rabs_zero, then rfl."
     },
     {
       packId := "real_analysis", worldId := "inequalities", id := 5, slug := "L5", isBoss := true
@@ -121,23 +119,23 @@ def ineqWorld : WorldSpec := {
       propName := ``p_ra_1_5, binderNames := [`ℝ, `_rf, `a, `b, `c, `h]
       allowedTactics := ["exact", "apply"], allowedRules := ["rle_refl", "radd_le_add"]
       unlockBanner := "Unlocked: radd_le_add"
-      hint := "exact radd_le_add h (rle_refl c)!"
+      hint := "Snap exact radd_le_add h (rle_refl c)."
     }
   ]
 }
 
 def sequencesWorld : WorldSpec := {
   id := "sequences", title := "Sequences & ε-N World", shortTitle := "ε-N Limits"
-  description := "Write your first formal ε-N convergence proofs for constant, shifted, and negated sequences!"
+  description := "Write formal ε-N convergence proofs for constant, shifted, and negated sequences."
   icon := "📈", tier := 1, requires := ["inequalities"]
   levels := [
     {
       packId := "real_analysis", worldId := "sequences", id := 1, slug := "L1"
-      title := "Constant Sequence Limit", subtitle := "Prove lim (c) = c directly from the ε-N definition!"
+      title := "Constant Sequence Limit", subtitle := "Prove lim (c) = c directly from the ε-N definition."
       propName := ``p_ra_2_1, ownTheoremName := some ``RealAnal.tendsto_const, binderNames := [`ℝ, `_rf, `c]
       allowedTactics := ["rfl", "rw", "intro", "use", "exact"], allowedRules := seqL1Rules
       unlockBanner := "Unlocked: ε-N workflow (intro ε, intro hε, use N, intro n, intro hn)"
-      hint := "intro ε, intro hε, use 0, intro n, intro hn, rewrite rsub_self, rewrite rabs_zero, exact hε!"
+      hint := "Snap intro ε, intro hε, use 0, intro n, intro hn, rewrite rsub_self and rabs_zero, then exact hε."
     },
     {
       packId := "real_analysis", worldId := "sequences", id := 2, slug := "L2"
@@ -145,7 +143,7 @@ def sequencesWorld : WorldSpec := {
       propName := ``p_ra_2_2, ownTheoremName := some ``RealAnal.tendsto_shift, binderNames := [`ℝ, `_rf, `a, `L, `h]
       allowedTactics := ["intro", "have", "cases", "use", "exact", "apply"], allowedRules := seqL2Rules
       unlockBanner := "Unlocked: nat_le_succ_of_le & unpacking ∃ N with flat cases"
-      hint := "intro ε, intro hε, have h1 := h ε hε, cases h1, use c, intro n, intro hn, exact hc (n + 1) (nat_le_succ_of_le hn)!"
+      hint := "Snap intro ε, intro hε, have h1 := h ε hε, cases h1, use c, intro n, intro hn, then exact hc (n + 1) (nat_le_succ_of_le hn)."
     },
     {
       packId := "real_analysis", worldId := "sequences", id := 3, slug := "L3"
@@ -153,7 +151,7 @@ def sequencesWorld : WorldSpec := {
       propName := ``p_ra_2_3, ownTheoremName := some ``RealAnal.tendsto_add_const, binderNames := [`ℝ, `_rf, `a, `L, `c, `h]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact"], allowedRules := seqL3Rules
       unlockBanner := "Unlocked: rsub_add_cancel_eq"
-      hint := "intro ε, intro hε, have h1 := h ε hε, cases h1, use c1, intro n, intro hn, rewrite rsub_add_cancel_eq, exact hc n hn!"
+      hint := "Snap intro ε, intro hε, have h1 := h ε hε, cases h1, use c1, intro n, intro hn, rewrite rsub_add_cancel_eq, then exact hc n hn."
     },
     {
       packId := "real_analysis", worldId := "sequences", id := 4, slug := "L4"
@@ -161,22 +159,22 @@ def sequencesWorld : WorldSpec := {
       propName := ``p_ra_2_4, ownTheoremName := some ``RealAnal.tendsto_neg, binderNames := [`ℝ, `_rf, `a, `L, `h]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact"], allowedRules := seqL4Rules
       unlockBanner := "Unlocked: rneg_sub_neg & rabs_neg"
-      hint := "Unpack h ε hε, use c, intro n & hn, rewrite rneg_sub_neg & rabs_neg, exact hc n hn!"
+      hint := "Unpack h ε hε, snap use c, intro n and hn, rewrite rneg_sub_neg and rabs_neg, then exact hc n hn."
     },
     {
       packId := "real_analysis", worldId := "sequences", id := 5, slug := "L5", isBoss := true
-      title := "Boss: Centering at Zero", subtitle := "If a_n → L then (a_n - L) → 0!"
+      title := "Boss: Centering at Zero", subtitle := "If a_n → L then (a_n - L) → 0."
       propName := ``p_ra_2_5, ownTheoremName := some ``RealAnal.tendsto_sub_zero, binderNames := [`ℝ, `_rf, `a, `L, `h]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact"], allowedRules := seqL5Rules
       unlockBanner := "Unlocked: rsub_zero"
-      hint := "Unpack h ε hε, use c, intro n & hn, rewrite rsub_zero, exact hc n hn!"
+      hint := "Unpack h ε hε, snap use c, intro n and hn, rewrite rsub_zero, then exact hc n hn."
     }
   ]
 }
 
 def limitLawsWorld : WorldSpec := {
   id := "limit_laws", title := "Limit Laws & Squeeze World", shortTitle := "Limit Laws"
-  description := "Master the ε/2 trick, the Sum Limit Law, Squeeze Theorem, and Uniqueness of Limits!"
+  description := "Prove the ε/2 trick, the Sum Limit Law, the Squeeze Theorem, and uniqueness of limits."
   icon := "🏔️", tier := 2, requires := ["sequences"]
   levels := [
     {
@@ -185,34 +183,34 @@ def limitLawsWorld : WorldSpec := {
       propName := ``p_ra_3_1, binderNames := [`ℝ, `_rf, `ε, `hε]
       allowedTactics := ["exact", "apply"], allowedRules := limL1Rules
       unlockBanner := "Unlocked: rhalf_pos & rhalf_add_half"
-      hint := "exact rhalf_pos hε!"
+      hint := "Snap exact rhalf_pos hε."
     },
     {
       packId := "real_analysis", worldId := "limit_laws", id := 2, slug := "L2"
-      title := "Sum of Limits Law", subtitle := "Prove a_n + b_n → L + M using ε/2 and max N1 N2!"
+      title := "Sum of Limits Law", subtitle := "Prove a_n + b_n → L + M with ε/2 and max N1 N2."
       propName := ``p_ra_3_2, ownTheoremName := some ``RealAnal.tendsto_add, binderNames := [`ℝ, `_rf, `a, `b, `L, `M, `ha, `hb]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact", "apply"], allowedRules := limL2Rules
       allowAtHyp := true
       unlockBanner := "Unlocked: rsub_add_sub, rabs_add_le, radd_lt_add & max bounds"
-      hint := "Use rhalf_pos hε on both ha and hb, pick N = max c c1, rewrite rsub_add_sub and ← rhalf_add_half ε, then combine with rabs_add_le & radd_lt_add!"
+      hint := "Build h2 := rhalf_pos hε, unpack ha (rhalf ε) h2 and hb (rhalf ε) h2, snap use (max c c1), rewrite rsub_add_sub and ← rhalf_add_half ε, then combine with rabs_add_le and radd_lt_add."
     },
     {
       packId := "real_analysis", worldId := "limit_laws", id := 3, slug := "L3"
-      title := "The Squeeze Theorem", subtitle := "If a_n ≤ b_n ≤ c_n and a_n, c_n → L, then b_n → L!"
+      title := "The Squeeze Theorem", subtitle := "If a_n ≤ b_n ≤ c_n and a_n, c_n → L, then b_n → L."
       propName := ``p_ra_3_3, ownTheoremName := some ``RealAnal.tendsto_squeeze, binderNames := [`ℝ, `_rf, `a, `b, `c, `L, `hab, `hbc, `ha, `hc]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact", "apply"], allowedRules := limL3Rules
       allowAtHyp := true
       unlockBanner := "Unlocked: rabs_le_of_squeeze"
-      hint := "Unpack ha ε hε and hc ε hε, use max c1 c2, and apply rabs_le_of_squeeze!"
+      hint := "Unpack ha ε hε and hc ε hε, snap use (max c1 c2), and close with rabs_le_of_squeeze."
     },
     {
       packId := "real_analysis", worldId := "limit_laws", id := 4, slug := "L4", isBoss := true
-      title := "Boss: Uniqueness of Limits", subtitle := "If a_n → L and a_n → M, prove L = M!"
+      title := "Boss: Uniqueness of Limits", subtitle := "If a_n → L and a_n → M, prove L = M."
       propName := ``p_ra_3_4, ownTheoremName := some ``RealAnal.tendsto_unique, binderNames := [`ℝ, `_rf, `a, `L, `M, `hL, `hM]
       allowedTactics := ["rw", "intro", "have", "cases", "use", "exact", "apply"], allowedRules := limL4Rules
       allowAtHyp := true
       unlockBanner := "Unlocked: req_of_forall_abs_sub_lt, rabs_sub_comm & rsub_tri_eq"
-      hint := "apply req_of_forall_abs_sub_lt, intro ε & hε, evaluate both limits at max c c1 with ε/2, apply triangle inequality rsub_tri_eq!"
+      hint := "Snap apply req_of_forall_abs_sub_lt, intro ε and hε, evaluate both limits at max c c1 with rhalf ε, and rewrite rsub_tri_eq."
     }
   ]
 }
@@ -220,7 +218,7 @@ def limitLawsWorld : WorldSpec := {
 def realAnalysisPack : GamePack := {
   id := "real_analysis"
   title := "Real Analysis Game"
-  subtitle := "3 Worlds · 14 Kernel-Verified Levels (Inequalities, ε-N Limits, Squeeze & Uniqueness)"
+  subtitle := "Absolute value inequalities, ε-N convergence, and limit laws."
   openNamespaces := [`RealAnal]
   operators := ["+", "-", "max", "rhalf"]
   operatorSpecs := [

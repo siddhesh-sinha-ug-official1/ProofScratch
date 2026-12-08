@@ -24,7 +24,6 @@ def maxGoalExprSize : Nat := 4000
 def maxLocalCtxExprSize : Nat := 8000
 def maxProofExprSize : Nat := 100000
 def maxNumericLit : Nat := 50
-def maxOccIndex : Nat := 64
 def maxBranchesPerStep : Nat := 8
 def maxFormattedStrLen : Nat := 16384
 def maxResponseBytes : Nat := 1048576
@@ -92,19 +91,6 @@ def getOptBool (j : Json) (k : String) : Except String Bool :=
   | .ok (.bool b) => .ok b
   | .ok _ => .error s!"Field '{k}' must be a boolean"
 
-def getOptNat (j : Json) (k : String) (maxVal : Nat) : Except String Nat :=
-  match j.getObjVal? k with
-  | .error _ => .ok 0
-  | .ok .null => .ok 0
-  | .ok (.num n) =>
-    if n.exponent != 0 || n.mantissa < 0 then
-      .error s!"Field '{k}' must be a non-negative integer"
-    else
-      let v := n.mantissa.toNat
-      if v > maxVal then .error s!"Field '{k}' exceeds max ({maxVal})"
-      else .ok v
-  | .ok _ => .error s!"Field '{k}' must be an integer"
-
 /-! ### Unified Depth- and Budget-Bounded SafeTerm AST -/
 
 inductive SafeTerm where
@@ -127,41 +113,41 @@ private def bumpBudget (limit : Nat) (errMsg : String) : StateT Nat (Except Stri
   set (n + 1)
 
 private def parseSafeTermM (fuel : Nat) (j : Json) : StateT Nat (Except String) SafeTerm := do
-  match fuel with
-  | 0 => throw s!"Expression nesting exceeds maximum depth ({maxTermDepth})."
-  | fuel' + 1 =>
-    bumpBudget maxTermNodes s!"Expression exceeds maximum nodes ({maxTermNodes})."
-    match j with
-    | .str s =>
-      let t := trimStr s
-      if t.isEmpty then throw "Empty term token"
+  bumpBudget maxTermNodes s!"Expression exceeds maximum nodes ({maxTermNodes})."
+  match j with
+  | .str s =>
+    let t := trimStr s
+    if t.isEmpty then throw "Empty term token"
+    else if t.length > maxIdentLen then throw s!"Term token exceeds max length ({maxIdentLen})"
+    else pure (.atom t)
+  | .num n =>
+    if n.exponent != 0 || n.mantissa < 0 then
+      throw "Numeric literal must be a non-negative integer"
+    else
+      let v := n.mantissa.toNat
+      if v > maxNumericLit then
+        throw s!"Numeric literal {v} exceeds max ({maxNumericLit})"
+      else
+        pure (.atom (toString v))
+  | .obj _ =>
+    match j.getObjVal? "atom" with
+    | .ok (.str tok) =>
+      let t := trimStr tok
+      if t.isEmpty then throw "Empty atom"
       else if t.length > maxIdentLen then throw s!"Term token exceeds max length ({maxIdentLen})"
       else pure (.atom t)
-    | .num n =>
+    | .ok (.num n) =>
       if n.exponent != 0 || n.mantissa < 0 then
-        throw "Numeric literal must be a non-negative integer"
+        throw "Numeric atom must be a non-negative integer"
       else
         let v := n.mantissa.toNat
-        if v > maxNumericLit then
-          throw s!"Numeric literal {v} exceeds max ({maxNumericLit})"
-        else
-          pure (.atom (toString v))
-    | .obj _ =>
-      match j.getObjVal? "atom" with
-      | .ok (.str tok) =>
-        let t := trimStr tok
-        if t.isEmpty then throw "Empty atom"
-        else if t.length > maxIdentLen then throw s!"Term token exceeds max length ({maxIdentLen})"
-        else pure (.atom t)
-      | .ok (.num n) =>
-        if n.exponent != 0 || n.mantissa < 0 then
-          throw "Numeric atom must be a non-negative integer"
-        else
-          let v := n.mantissa.toNat
-          if v > maxNumericLit then throw s!"Numeric literal {v} exceeds max ({maxNumericLit})"
-          else pure (.atom (toString v))
-      | .ok _ => throw "Term 'atom' must be a string or non-negative integer"
-      | .error _ =>
+        if v > maxNumericLit then throw s!"Numeric literal {v} exceeds max ({maxNumericLit})"
+        else pure (.atom (toString v))
+    | .ok _ => throw "Term 'atom' must be a string or non-negative integer"
+    | .error _ =>
+      match fuel with
+      | 0 => throw s!"Expression nesting exceeds maximum depth ({maxTermDepth})."
+      | fuel' + 1 =>
         let headStr ←
           match j.getObjVal? "head" with
           | .ok (.str s) => pure s
@@ -185,36 +171,56 @@ private def parseSafeTermM (fuel : Nat) (j : Json) : StateT Nat (Except String) 
             else arr.toList.mapM (parseSafeTermM fuel')
           | .ok _ => throw "Term 'args' must be an array"
         pure (.app hTrim args)
-    | _ => throw "Invalid term JSON"
+  | _ => throw "Invalid term JSON"
 
 def parseSafeTerm (j : Json) : Except String SafeTerm :=
-  (parseSafeTermM (maxTermDepth + 1) j).run' 0
+  (parseSafeTermM maxTermDepth j).run' 0
 
-partial def formatSafeTerm (t : SafeTerm) (parenthesize : Bool := false) (leanMode : Bool := false)
-    (operatorSpecs : List OperatorSpec := []) : String :=
+def qualifyConstName (constName : Name) (localNames : List String) : String :=
+  let full := constName.toString
+  let rootSeg := (full.splitOn ".").headD ""
+  if localNames.contains rootSeg then s!"_root_.{full}" else full
+
+partial def formatSafeTerm (t : SafeTerm) (parenthesize : Bool := false)
+    (operatorSpecs : List OperatorSpec := []) (localNames : List String := []) : String :=
   match t with
   | .atom tok => tok
   | .app head args =>
     let wrap (s : String) := if parenthesize then s!"({s})" else s
-    let customRender? :=
-      if leanMode then
-        (operatorSpecs.find? fun sp => sp.symbol == head && sp.arity == args.length).bind (·.leanRenderName)
-      else none
-    match customRender? with
-    | some fnName =>
-      let rendered := args.map (formatSafeTerm · true leanMode operatorSpecs)
-      wrap s!"{fnName} {" ".intercalate rendered}"
+    match operatorSpecs.find? fun sp => sp.symbol == head && sp.arity == args.length with
+    | some sp =>
+      match sp.leanRenderName with
+      | some fnName =>
+        let rootSeg := (fnName.splitOn ".").headD ""
+        let renderHead :=
+          if localNames.contains rootSeg then qualifyConstName sp.constName localNames
+          else fnName
+        let rendered := args.map (formatSafeTerm · true operatorSpecs localNames)
+        wrap s!"{renderHead} {" ".intercalate rendered}"
+      | none =>
+        match sp.notationKind with
+        | .binaryInfix =>
+          let l := formatSafeTerm args[0]! true operatorSpecs localNames
+          let r := formatSafeTerm args[1]! true operatorSpecs localNames
+          wrap s!"{l} {head} {r}"
+        | .unaryPrefix =>
+          let x := formatSafeTerm args[0]! true operatorSpecs localNames
+          if sp.constName == ``Neg.neg then
+            wrap s!"-{x}"
+          else
+            let renderHead :=
+              if localNames.contains head then qualifyConstName sp.constName localNames else head
+            wrap s!"{renderHead} {x}"
+        | .fnApp =>
+          let renderHead :=
+            if localNames.contains head then qualifyConstName sp.constName localNames else head
+          let rendered := args.map (formatSafeTerm · true operatorSpecs localNames)
+          wrap s!"{renderHead} {" ".intercalate rendered}"
     | none =>
-      if (head == "+" || head == "-" || head == "*" || head == "^" || head == "•" || head == "∩" || head == "∪") && args.length == 2 then
-        let l := formatSafeTerm args[0]! true leanMode operatorSpecs
-        let r := formatSafeTerm args[1]! true leanMode operatorSpecs
-        wrap s!"{l} {head} {r}"
-      else if head == "-" && args.length == 1 then
-        wrap s!"-{formatSafeTerm args[0]! true leanMode operatorSpecs}"
-      else if args.isEmpty then
+      if args.isEmpty then
         head
       else
-        let rendered := args.map (formatSafeTerm · true leanMode operatorSpecs)
+        let rendered := args.map (formatSafeTerm · true operatorSpecs localNames)
         wrap s!"{head} {" ".intercalate rendered}"
 
 /-! ### Tree StepNode AST (Cumulative-Budget Parser) -/
@@ -226,7 +232,6 @@ structure StepNode where
   rule : String := ""
   rev : Bool := false
   args : List SafeTerm := []
-  occ : Nat := 0
   target : String := ""
   expr : Option SafeTerm := none
   name : String := ""
@@ -252,7 +257,12 @@ private def parseStepNodeM (fuel : Nat) (j : Json) : StateT Nat (Except String) 
     let op ← liftEx (getOptStr j "op" 40)
     let rule ← liftEx (getOptStr j "rule" maxIdentLen)
     let rev ← liftEx (getOptBool j "rev")
-    let occ ← liftEx (getOptNat j "occ" maxOccIndex)
+    match j.getObjVal? "occ" with
+    | .error _ | .ok .null => pure ()
+    | .ok (.num n) =>
+      if n.exponent == 0 && n.mantissa == 0 then pure ()
+      else throw "Occurrence targeting ('occ') is not supported."
+    | .ok _ => throw "Field 'occ' must be 0 or omitted"
     let target ← liftEx (getOptStr j "target" maxIdentLen)
     let name ← liftEx (getOptStr j "name" maxIdentLen)
     let args ← match j.getObjVal? "args" with
@@ -284,13 +294,13 @@ private def parseStepNodeM (fuel : Nat) (j : Json) : StateT Nat (Except String) 
               else bs.toList.mapM (parseStepNodeM fuel')
             | _ => throw "Each branch must be an array of steps"
       | .ok _ => throw "Step 'branches' must be an array"
-    pure { uid, kind, op, rule, rev, args, occ, target, expr, name, branches }
+    pure { uid, kind, op, rule, rev, args, target, expr, name, branches }
 
 def parseStepNodeList (arr : Array Json) : Except String (List StepNode) :=
   if arr.size > maxTotalNodes then
     .error s!"Proof stack exceeds maximum blocks ({maxTotalNodes})."
   else
-    (arr.toList.mapM (parseStepNodeM (maxTreeDepth + 1))).run' 0
+    (arr.toList.mapM (parseStepNodeM maxTreeDepth)).run' 0
 
 partial def countStepNodes (steps : List StepNode) : Nat :=
   steps.foldl (fun acc s =>
@@ -309,7 +319,7 @@ def canonicalOp (s : StepNode) : (String × String) :=
   | "simple" => ("simple", s.op)
   | "rfl" | "symm" | "left" | "right" | "simp_add" | "decide" | "trivial" | "contradiction" | "contrapose" =>
     ("simple", s.kind)
-  | "rw" | "nth_rewrite" => ("rw", "rw")
+  | "rw" => ("rw", "rw")
   | "term_tac" => ("term_tac", s.op)
   | "exact" | "apply" | "use" => ("term_tac", s.kind)
   | "have" => ("have", "have")
@@ -449,7 +459,6 @@ def levelMetaToJson (lvl : LevelSpec) (initial : StateSnapshot) (header : String
     ("allowReverse", Json.bool lvl.allowReverse),
     ("allowArgs", Json.bool lvl.allowArgs),
     ("allowAtHyp", Json.bool lvl.allowAtHyp),
-    ("allowOcc", Json.bool lvl.allowOcc),
     ("requireReverse", Json.bool lvl.requireReverse),
     ("requireArg", Json.bool lvl.requireArg),
     ("unlockBanner", Json.str lvl.unlockBanner),
@@ -489,6 +498,14 @@ def evalResultToJson (reqId : String) (res : EvalResult) : Json :=
     ]
   let full := mkPayload true
   if full.compress.utf8ByteSize <= maxResponseBytes then full
-  else mkPayload false
+  else
+    let compact := mkPayload false
+    if compact.compress.utf8ByteSize <= maxResponseBytes then compact
+    else
+      Json.mkObj [
+        ("id", Json.str reqId),
+        ("ok", Json.bool false),
+        ("error", Json.str "Evaluation response exceeded the 1 MiB size limit. Try simplifying your proof.")
+      ]
 
 end ProofScratch.Engine

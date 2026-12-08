@@ -1,9 +1,9 @@
 /-
   ProofScratch.MyNat
-  Faithful, axiom-free, sorry-free Peano Natural Numbers for all 9 worlds of NNG4.
+  Peano natural numbers for Natural Number Game 4.
   - `0` is `MyNat.zero` (via `OfNat MyNat 0 := ⟨.zero⟩`) so `induction`/`cases` produce `0` cleanly.
   - Positive numerals (`n + 1`), `add`, `mul`, `pow`, `pred`, and `is_zero` are `@[irreducible]`
-    so `rfl` cannot cheat on Tutorial, Addition, Multiplication, Power, or Algorithm levels.
+    so `rfl` cannot skip Tutorial, Addition, Multiplication, Power, or Algorithm levels.
   - `MyNat.le` is semireducible (`∃ c, b = a + c`) so `cases` and `refine ⟨w, ?_⟩` (`use`) unfold it directly.
 -/
 
@@ -131,7 +131,7 @@ def MyNat.le (a b : MyNat) : Prop :=
 instance : LE MyNat where
   le := MyNat.le
 
-/-! ### Foundational NNG4 Axioms (All Kernel-Proved, 0 axioms, 0 sorry) -/
+/-! ### Foundational Peano Lemmas -/
 
 theorem one_eq_succ_zero : (1 : MyNat) = succ 0 := by
   change MyNat.ofNatPos 0 = MyNat.succ MyNat.zero

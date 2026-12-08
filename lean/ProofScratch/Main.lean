@@ -4,18 +4,7 @@
   and cached pack catalog generation.
 -/
 import Lean
-import ProofScratch.Tactics
-import ProofScratch.MyNat
-import ProofScratch.NNGTheorems
-import ProofScratch.SetTheory
-import ProofScratch.LinAlg
-import ProofScratch.RealAnalysis
-import ProofScratch.GameSchema
-import ProofScratch.Packs.NNG4
-import ProofScratch.Packs.SetTheory
-import ProofScratch.Packs.Logic
-import ProofScratch.Packs.LinAlg
-import ProofScratch.Packs.RealAnalysis
+import ProofScratch
 import ProofScratch.Engine.Ast
 import ProofScratch.Engine.Evaluator
 
@@ -139,43 +128,48 @@ private inductive BoundedLineResult where
   | overflowFatal
   | invalidUtf8
 
-private def stripTrailingCR (bytes : ByteArray) : ByteArray :=
-  if bytes.size > 0 && bytes.get! (bytes.size - 1) == 0x0D then
-    bytes.extract 0 (bytes.size - 1)
-  else
-    bytes
-
 private def readBoundedLine (stdin : IO.FS.Stream) : IO BoundedLineResult := do
   let mut buf : ByteArray := ByteArray.empty
   let mut totalBytes : Nat := 0
   let mut overflowed : Bool := false
+  let mut pendingCR : Bool := false
   repeat do
     let chunk ← stdin.read 1
     if chunk.isEmpty then
-      if totalBytes == 0 then
+      if totalBytes == 0 && !pendingCR then
         return .eof
       else if overflowed then
         return .overflowSynced
       else
-        let rawLine := stripTrailingCR buf
-        match String.fromUTF8? rawLine with
+        match String.fromUTF8? buf with
         | some s => return .line s
         | none => return .invalidUtf8
     let b := chunk.get! 0
     if b == 0x0A then
       if overflowed then
         return .overflowSynced
-      let rawLine := stripTrailingCR buf
-      match String.fromUTF8? rawLine with
+      match String.fromUTF8? buf with
       | some s => return .line s
       | none => return .invalidUtf8
-    totalBytes := totalBytes + 1
-    if totalBytes > maxDrainBytes then
-      return .overflowFatal
-    if totalBytes > maxLineBytes then
-      overflowed := true
+    if pendingCR then
+      pendingCR := false
+      totalBytes := totalBytes + 1
+      if totalBytes > maxDrainBytes then
+        return .overflowFatal
+      if totalBytes > maxLineBytes then
+        overflowed := true
+      else
+        buf := buf.push 0x0D
+    if b == 0x0D then
+      pendingCR := true
     else
-      buf := buf.push b
+      totalBytes := totalBytes + 1
+      if totalBytes > maxDrainBytes then
+        return .overflowFatal
+      if totalBytes > maxLineBytes then
+        overflowed := true
+      else
+        buf := buf.push b
   return .eof
 
 end ProofScratch.Engine

@@ -1,13 +1,8 @@
 /-
   ProofScratch.LinAlg
-  Self-contained, zero-Mathlib pedagogical algebraic interfaces for Linear Algebra
-  (additive scalar/vector groups, scalar action `•`, subspaces, linear maps, and
-  symmetric bi-additive inner products — with a concrete non-trivial `Int` model below).
-  Powers Game Pack 4 (4 Worlds, 22 Kernel-Verified Levels):
-    1. Vector Spaces (Axler Ch. 1)
-    2. Subspaces
-    3. Linear Maps & Kernel
-    4. Inner Products & Orthogonality (Pythagorean Theorem!)
+  Self-contained algebraic interfaces for Linear Algebra: additive scalar and vector
+  groups, scalar action `•`, subspaces, linear maps, kernels, and inner products.
+  The non-trivial `Int` consistency witness lives in `ProofScratchConsistency.lean`.
 -/
 
 namespace LinAlg
@@ -74,8 +69,11 @@ structure LinMap (F : Type) [Scalar F] (V : Type) [VecGroup V] [VecSpace F V] wh
 def applyMap {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] (f : LinMap F V) (v : V) : V :=
   f.toFun v
 
-abbrev inKer {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] (f : LinMap F V) (v : V) : Prop :=
+def inKer {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] (f : LinMap F V) (v : V) : Prop :=
   applyMap f v = (0 : V)
+
+theorem inKer_iff {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] (f : LinMap F V) (v : V) :
+    inKer f v ↔ applyMap f v = (0 : V) := Iff.rfl
 
 /-! ### Inner Product Spaces -/
 
@@ -89,13 +87,10 @@ class InnerProd (F : outParam Type) [Scalar F] (V : Type) [VecGroup V] [VecSpace
 def normSq {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] [InnerProd F V] (v : V) : F :=
   InnerProd.inner v v
 
-/-! ### Clean Axiom Wrappers -/
+/-! ### Axiom Wrappers -/
 
-theorem sadd_comm {F : Type} [Scalar F] (a b : F) : a + b = b + a := Scalar.sadd_comm a b
-theorem sadd_assoc {F : Type} [Scalar F] (a b c : F) : a + b + c = a + (b + c) := Scalar.sadd_assoc a b c
 theorem sadd_zero {F : Type} [Scalar F] (a : F) : a + (0 : F) = a := Scalar.sadd_zero a
 theorem zero_sadd {F : Type} [Scalar F] (a : F) : (0 : F) + a = a := Scalar.zero_sadd a
-theorem sadd_neg {F : Type} [Scalar F] (a : F) : a + -a = (0 : F) := Scalar.sadd_neg a
 
 theorem vadd_comm {V : Type} [VecGroup V] (u v : V) : u + v = v + u := VecGroup.vadd_comm u v
 theorem vadd_assoc {V : Type} [VecGroup V] (u v w : V) : u + v + w = u + (v + w) := VecGroup.vadd_assoc u v w
@@ -190,47 +185,5 @@ theorem pythagoras {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] [InnerPro
   rewrite [inner_add_left, inner_add_right, inner_add_right]
   rewrite [h, ortho_symm u v h, sadd_zero, zero_sadd]
   rfl
-
-/-! ### Concrete Non-Trivial Consistency Model (`Int`, 1 ≠ 0) -/
-
-/-- Non-trivial concrete model (`Int`) proving the `Scalar`, `VecGroup`, `VecSpace`,
-    and `InnerProd` typeclass interfaces are jointly consistent (`1 ≠ 0`). -/
-theorem linAlg_nontrivial_consistent :
-    ∃ (_ : Scalar Int) (_ : VecGroup Int),
-      ∃ (_ : VecSpace Int Int), Nonempty (InnerProd Int Int) ∧ (1 : Int) ≠ (0 : Int) := by
-  letI sc : Scalar Int := {
-    szero := 0
-    sone := 1
-    sadd := Int.add
-    sneg := Int.neg
-    sadd_comm := Int.add_comm
-    sadd_assoc := Int.add_assoc
-    sadd_zero := Int.add_zero
-    zero_sadd := Int.zero_add
-    sadd_neg := Int.add_right_neg
-  }
-  letI vg : VecGroup Int := {
-    vzero := 0
-    vadd := Int.add
-    vneg := Int.neg
-    vadd_comm := Int.add_comm
-    vadd_assoc := Int.add_assoc
-    vadd_zero := Int.add_zero
-    vadd_neg := Int.add_right_neg
-  }
-  letI vs : VecSpace Int Int := {
-    smul := Int.mul
-    smul_add := Int.mul_add
-    add_smul := Int.add_mul
-    one_smul := Int.one_mul
-  }
-  let ip : InnerProd Int Int := {
-    inner := Int.mul
-    inner_symm := Int.mul_comm
-    inner_add_left := Int.add_mul
-    inner_add_right := Int.mul_add
-    inner_zero_left := Int.zero_mul
-  }
-  exact ⟨sc, vg, vs, ⟨ip⟩, by decide⟩
 
 end LinAlg

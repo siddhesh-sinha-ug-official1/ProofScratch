@@ -1,7 +1,6 @@
 /-
   ProofScratch.NNGTheorems
-  Complete library of kernel-proved NNG4 theorems across all 9 worlds (0 axioms, 0 sorry, 0 @[simp]).
-  Used strictly as unlockable rule chips for later levels/worlds via per-level allowlists.
+  Library of NNG4 theorems across all 9 worlds, unlocked per level via allowlists.
 -/
 import ProofScratch.MyNat
 

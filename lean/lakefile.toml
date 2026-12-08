@@ -1,9 +1,12 @@
 name = "proofscratch"
 version = "1.2.0"
-defaultTargets = ["ProofScratch", "proofscratch-engine"]
+defaultTargets = ["ProofScratch", "ProofScratchConsistency", "proofscratch-engine"]
 
 [[lean_lib]]
 name = "ProofScratch"
+
+[[lean_lib]]
+name = "ProofScratchConsistency"
 
 [[lean_exe]]
 name = "proofscratch-engine"

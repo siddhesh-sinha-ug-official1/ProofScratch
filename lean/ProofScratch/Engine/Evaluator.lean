@@ -1,7 +1,7 @@
 /-
   ProofScratch.Engine.Evaluator
   Declarative pack-operator elaboration, single-pass tactic tree evaluator with rollback,
-  core-compilable Peek Lean emitter, and triple-locked Lean 4.33.1 kernel verifier.
+  core-compilable Peek Lean emitter, and kernel verification.
 -/
 import Lean
 import ProofScratch.Tactics
@@ -14,6 +14,11 @@ namespace ProofScratch.Engine
 
 /-! ### LocalContext Inspection & Fresh Name Generation -/
 
+private def isTypeSort (ty : Expr) : Bool :=
+  match ty with
+  | .sort u => !u.isZero
+  | _ => false
+
 private def isVisibleLocalDecl (decl : LocalDecl) : MetaM Bool := do
   if decl.isImplementationDetail || decl.isAuxDecl then
     return false
@@ -23,7 +28,7 @@ private def isVisibleLocalDecl (decl : LocalDecl) : MetaM Bool := do
   if uname.startsWith "_" || decl.userName.hasMacroScopes then
     return false
   let ty ← instantiateMVars decl.type
-  if ty.isSort then
+  if isTypeSort ty then
     return false
   return true
 
@@ -31,7 +36,7 @@ private def findLocalByName? (name : String) : MetaM (Option LocalDecl) := do
   let lctx ← getLCtx
   let mut found : Option LocalDecl := none
   for decl in lctx do
-    if decl.isImplementationDetail || decl.isAuxDecl || decl.binderInfo.isInstImplicit then
+    if !(← isVisibleLocalDecl decl) then
       continue
     if decl.userName.toString == name then
       found := some decl
@@ -107,10 +112,10 @@ private def checkGoalSizeGuard (goals : List MVarId) : MetaM (Except String Unit
             break
       pure (tgt.sizeWithoutSharing, hSum)
     if goalSz > maxGoalExprSize || ctxSz > maxLocalCtxExprSize then
-      return .error "The goal or assumptions grew too large! Try Undo and a simpler rewrite."
+      return .error "The goal or assumptions grew too large. Try Undo and a simpler rewrite."
   return .ok ()
 
-/-! ### Declarative Pack-Operator SafeTerm Elaboration (Zero Pack Hardcoding) -/
+/-! ### Pack-Operator SafeTerm Elaboration -/
 
 private partial def buildSafeTermStx (pack : GamePack) (lvl : LevelSpec) (t : SafeTerm) :
     TermElabM (Except String Term) := do
@@ -137,10 +142,10 @@ private partial def buildSafeTermStx (pack : GamePack) (lvl : LevelSpec) (t : Sa
         return .ok (← `(Eq.refl _))
       else
         return .error s!"'rfl' is not unlocked in {lvl.slug}."
-    -- 3. Check pack's per-level allowlisted global rules (strictly qualified Lean.Name!)
+    -- 3. Check pack's per-level allowlisted global rules (strictly qualified Lean.Name)
     if lvl.allowedRules.contains tok then
       if let some rMeta := pack.findRule? tok then
-        return .ok (mkIdent rMeta.constName)
+        return .ok (mkIdent (`_root_ ++ rMeta.constName))
     return .error s!"'{tok}' is not an in-scope variable/assumption or unlocked rule in {lvl.slug}."
   | .app head args =>
     let h := trimStr head
@@ -150,15 +155,15 @@ private partial def buildSafeTermStx (pack : GamePack) (lvl : LevelSpec) (t : Sa
       | .binaryInfix =>
         let .ok l ← buildSafeTermStx pack lvl args[0]! | return .error s!"Invalid left operand of {h}"
         let .ok r ← buildSafeTermStx pack lvl args[1]! | return .error s!"Invalid right operand of {h}"
-        return .ok (← `(binop% $(mkIdent spec.constName) $l $r))
+        return .ok (← `(binop% $(mkIdent (`_root_ ++ spec.constName)) $l $r))
       | .unaryPrefix =>
         let .ok x ← buildSafeTermStx pack lvl args[0]! | return .error s!"Invalid operand of {h}"
         if spec.constName == ``Neg.neg then
           return .ok (← `(-$x))
         else
-          return .ok (← `($(mkIdent spec.constName) $x))
+          return .ok (← `($(mkIdent (`_root_ ++ spec.constName)) $x))
       | .fnApp =>
-        let mut acc : Term := mkIdent spec.constName
+        let mut acc : Term := mkIdent (`_root_ ++ spec.constName)
         for a in args do
           match (← buildSafeTermStx pack lvl a) with
           | .error e => return .error e
@@ -177,8 +182,10 @@ private partial def buildSafeTermStx (pack : GamePack) (lvl : LevelSpec) (t : Sa
 /-! ### Pack-Agnostic Friendly Error Translation -/
 
 private def friendlyTacticError (pack : GamePack) (op : String) (rule : String) (rev : Bool) (rawMsg : String) : String :=
-  if op == "rfl" then
-    "Not identical yet! Both sides of '=' must match completely before snapping rfl."
+  if hasSubstr rawMsg "deterministic timeout" || hasSubstr rawMsg "heartbeats" || hasSubstr rawMsg "maximum recursion depth" then
+    "That step took too much work for Lean. Try a simpler move."
+  else if op == "rfl" then
+    "Not identical yet. Both sides of '=' must match completely before snapping rfl."
   else if op == "rw" && (hasSubstr rawMsg "did not find instance" || hasSubstr rawMsg "Did not find") then
     if rev then
       s!"Couldn't find the right-hand side of '{rule}' here. Try turning ← off or choosing another rule."
@@ -191,15 +198,16 @@ private def friendlyTacticError (pack : GamePack) (op : String) (rule : String) 
   else if op == "intro" then
     "The goal isn't an implication (→), universal (∀), or negation right now, so there is nothing to intro."
   else if op == "use" then
-    "The current goal isn't an existence (∃ / ≤) goal right now."
+    if hasSubstr rawMsg "type mismatch" || hasSubstr rawMsg "has type" then
+      "That witness doesn't have the right type for this existence (∃ / ≤) goal."
+    else
+      "The current goal isn't an existence (∃ / ≤) goal right now."
   else if op == "left" || op == "right" then
     "The current goal isn't an 'or' (∨) goal right now."
   else if op == "induction" then
     s!"Pick a {pack.hintObjectLabel} variable from Objects to induct on."
   else if op == "cases" then
     s!"Pick a {pack.hintObjectLabel} variable or compound assumption (∧, ∨, ∃, ≤, False) to split into cases."
-  else if hasSubstr rawMsg "deterministic timeout" || hasSubstr rawMsg "heartbeats" then
-    "That step took too much work for Lean! Try a simpler move."
   else
     "That move doesn't fit the current goal yet."
 
@@ -262,7 +270,8 @@ private def renameCasesSubgoal (preFVars : Array FVarId) (g : MVarId) :
 
 /-! ### Single-Step Linear Tactic Builder (Core-Compilable Peek Lean) -/
 
-private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MVarId) (step : StepNode) :
+private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MVarId) (step : StepNode)
+    (extraPeekNames : List String := []) :
     TermElabM (Except String (TSyntax `tactic × String × Bool × Bool)) := do
   let (kind, op) := canonicalOp step
   headGoal.withContext do
@@ -306,25 +315,39 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
           | return .error "Pack does not define 'add_left_comm'."
         let some rComm := pack.findRule? "add_comm"
           | return .error "Pack does not define 'add_comm'."
-        let iA := mkIdent rAssoc.constName
-        let iL := mkIdent rLComm.constName
-        let iC := mkIdent rComm.constName
+        let taken := (← getTakenLocalNames) ++ extraPeekNames
+        let fmtRule (short : String) (full : Name) : String :=
+          if taken.contains short then qualifyConstName full taken else short
+        let sA := fmtRule "add_assoc" rAssoc.constName
+        let sL := fmtRule "add_left_comm" rLComm.constName
+        let sC := fmtRule "add_comm" rComm.constName
+        let iA := mkIdent (`_root_ ++ rAssoc.constName)
+        let iL := mkIdent (`_root_ ++ rLComm.constName)
+        let iC := mkIdent (`_root_ ++ rComm.constName)
         if tgt == "" then
           let stx ← `(tactic| simp only [$iA:ident, $iL:ident, $iC:ident])
-          return .ok (stx, "simp only [add_assoc, add_left_comm, add_comm]", false, false)
+          return .ok (stx, s!"simp only [{sA}, {sL}, {sC}]", false, false)
         else
           let some decl ← findLocalByName? tgt
             | return .error s!"Assumption '{tgt}' is not in scope."
           let hId := mkIdent decl.userName
           let stx ← `(tactic| simp only [$iA:ident, $iL:ident, $iC:ident] at $hId:ident)
-          return .ok (stx, s!"simp only [add_assoc, add_left_comm, add_comm] at {tgt}", false, false)
+          return .ok (stx, s!"simp only [{sA}, {sL}, {sC}] at {tgt}", false, false)
       | "contrapose" =>
         if tgt == "" then
+          let goalTy ← instantiateMVars (← headGoal.getType)
+          let isImp ← match goalTy with
+            | .forallE _ dom body _ => pure (!body.hasLooseBVars && (← isProp dom) && (← isProp body))
+            | _ => pure false
+          if !isImp then
+            return .error "contrapose without 'at h' requires an implication goal (P → Q). Use 'contrapose at h' to contrapose against an assumption."
           let stx ← `(tactic| (apply ProofScratch.contrapose_imp; (try simp only [Classical.not_not])))
           return .ok (stx, "apply ProofScratch.contrapose_imp; try simp only [Classical.not_not]", false, false)
         else
           let some decl ← findLocalByName? tgt
             | return .error s!"Assumption '{tgt}' is not in scope."
+          if !(← isProp (← instantiateMVars decl.type)) then
+            return .error s!"Cannot apply contrapose at '{tgt}' because it is not a proposition."
           let lctx ← getLCtx
           let hasDep := lctx.any fun d =>
             !d.isImplementationDetail && !d.isAuxDecl && d.fvarId != decl.fvarId && d.type.containsFVar decl.fvarId
@@ -341,7 +364,7 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
         return .error "The rw block is not unlocked on this level."
       let rule := trimStr step.rule
       if rule == "" then
-        return .error "Snap a rule chip into the rw [ _ ] slot first!"
+        return .error "Snap a rule chip into the rw [ _ ] slot first."
       if step.rev && !lvl.allowReverse then
         return .error "Reverse rewrite ← is not unlocked on this level."
       if !step.args.isEmpty && !lvl.allowArgs then
@@ -349,50 +372,38 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
       let tgt := trimStr step.target
       if tgt != "" && !lvl.allowAtHyp then
         return .error "Assumption targeting ('at h') is not unlocked on this level."
-      if step.occ > 0 && !lvl.allowOcc then
-        return .error "Occurrence targeting is not enabled on this level."
       let termNode : SafeTerm :=
         if step.args.isEmpty then .atom rule else .app rule step.args
       let termStx ← match (← buildSafeTermStx pack lvl termNode) with
         | .ok s => pure s
         | .error errMsg => return .error errMsg
+      let taken := (← getTakenLocalNames) ++ extraPeekNames
       let arrow := if step.rev then "← " else ""
       let atStr := if tgt == "" then "" else s!" at {tgt}"
-      let termStr := formatSafeTerm termNode false true pack.operatorSpecs
-      let leanLine :=
-        if step.occ > 0 then s!"rewrite (occs := .pos [{step.occ}]) [{arrow}{termStr}]{atStr}"
-        else s!"rewrite [{arrow}{termStr}]{atStr}"
+      let termStr := formatSafeTerm termNode false pack.operatorSpecs taken
+      let leanLine := s!"rewrite [{arrow}{termStr}]{atStr}"
       let tacStx ←
         if tgt == "" then
-          if step.occ > 0 then
-            let occLit := Syntax.mkNumLit (toString step.occ)
-            if step.rev then `(tactic| rewrite (occs := .pos [$occLit]) [← $termStx:term])
-            else `(tactic| rewrite (occs := .pos [$occLit]) [$termStx:term])
-          else
-            if step.rev then `(tactic| rewrite [← $termStx:term])
-            else `(tactic| rewrite [$termStx:term])
+          if step.rev then `(tactic| rewrite [← $termStx:term])
+          else `(tactic| rewrite [$termStx:term])
         else
           let some decl ← findLocalByName? tgt
             | return .error s!"Assumption '{tgt}' is not in scope."
           let hId := mkIdent decl.userName
-          if step.occ > 0 then
-            let occLit := Syntax.mkNumLit (toString step.occ)
-            if step.rev then `(tactic| rewrite (occs := .pos [$occLit]) [← $termStx:term] at $hId:ident)
-            else `(tactic| rewrite (occs := .pos [$occLit]) [$termStx:term] at $hId:ident)
-          else
-            if step.rev then `(tactic| rewrite [← $termStx:term] at $hId:ident)
-            else `(tactic| rewrite [$termStx:term] at $hId:ident)
+          if step.rev then `(tactic| rewrite [← $termStx:term] at $hId:ident)
+          else `(tactic| rewrite [$termStx:term] at $hId:ident)
       return .ok (tacStx, leanLine, step.rev, !step.args.isEmpty)
 
     | "term_tac" =>
       if !(lvl.allowedTactics.contains op) then
         return .error s!"The '{op}' block is not unlocked on this level."
       let some eNode := step.expr
-        | return .error s!"Pick a term or rule inside '{op}' first!"
+        | return .error s!"Pick a term or rule inside '{op}' first."
       let eStx ← match (← buildSafeTermStx pack lvl eNode) with
         | .ok s => pure s
         | .error errMsg => return .error errMsg
-      let eStr := formatSafeTerm eNode false true pack.operatorSpecs
+      let taken := (← getTakenLocalNames) ++ extraPeekNames
+      let eStr := formatSafeTerm eNode false pack.operatorSpecs taken
       match op with
       | "exact" =>
         return .ok (← `(tactic| exact $eStx), s!"exact {eStr}", false, false)
@@ -407,11 +418,12 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
       if !(lvl.allowedTactics.contains "have") then
         return .error "The 'have' block is not unlocked on this level."
       let some eNode := step.expr
-        | return .error "Pick a rule or expression for 'have' first!"
+        | return .error "Pick a rule or expression for 'have' first."
       let eStx ← match (← buildSafeTermStx pack lvl eNode) with
         | .ok s => pure s
         | .error errMsg => return .error errMsg
       let taken ← getTakenLocalNames
+      let peekNames := taken ++ extraPeekNames
       let rawName := trimStr step.name
       let chosen ←
         if rawName == "" then
@@ -421,7 +433,7 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
         else
           return .error s!"Invalid binder name '{rawName}' for 'have'."
       let hId := mkIdent (Name.mkSimple chosen)
-      return .ok (← `(tactic| have $hId:ident := $eStx), s!"have {chosen} := {formatSafeTerm eNode false true pack.operatorSpecs}", false, false)
+      return .ok (← `(tactic| have $hId:ident := $eStx), s!"have {chosen} := {formatSafeTerm eNode false pack.operatorSpecs peekNames}", false, false)
 
     | "intro" =>
       if !(lvl.allowedTactics.contains "intro") then
@@ -520,9 +532,11 @@ private partial def evalBranch
     (label : String)
     (startGoals : List MVarId)
     (steps : List StepNode)
-    (indent : String) : TermElabM BranchEvalOut := do
+    (indent : String)
+    (initExtraPeekNames : List String := []) : TermElabM BranchEvalOut := do
   let initState ← extractState startGoals
   let mut curGoals := startGoals
+  let mut extraPeekNames := initExtraPeekNames
   let mut allBranches : List BranchState := []
   let mut allSnaps : List StepSnap := []
   let mut allErrors : List TreeError := []
@@ -556,7 +570,7 @@ private partial def evalBranch
     if curGoals.isEmpty then
       let err : TreeError := {
         stepKey, branchKey, stepIndex := idx
-        friendly := "This goal is already solved! Remove extra blocks below."
+        friendly := "This goal is already solved. Remove extra blocks below."
         leanMessage := "no goals to be solved"
       }
       ownErr := some err
@@ -578,11 +592,20 @@ private partial def evalBranch
         break
 
       if op == "induction" then
+        if step.branches.length > 2 then
+          let err : TreeError := {
+            stepKey, branchKey, stepIndex := idx
+            friendly := s!"induction accepts at most 2 branches, got {step.branches.length}."
+            leanMessage := s!"too many branches for induction: expected <= 2, got {step.branches.length}"
+          }
+          ownErr := some err
+          allErrors := allErrors ++ [err]
+          break
         let tgtName := trimStr step.target
         if tgtName == "" then
           let err : TreeError := {
             stepKey, branchKey, stepIndex := idx
-            friendly := s!"Pick a {pack.hintObjectLabel} variable inside the induction block first!"
+            friendly := s!"Pick a {pack.hintObjectLabel} variable inside the induction block first."
             leanMessage := "missing induction target"
           }
           ownErr := some err
@@ -627,8 +650,8 @@ private partial def evalBranch
             let b1Key := joinBranchKey stepKey 1
             let b0Steps := step.branches.getD 0 []
             let b1Steps := step.branches.getD 1 []
-            let out0 ← evalBranch pack lvl b0Key "zero" "case 0" [liveSubs[0]!] b0Steps (indent ++ "  ")
-            let out1 ← evalBranch pack lvl b1Key "succ" s!"case succ {dName} with {ihName}" [liveSubs[1]!] b1Steps (indent ++ "  ")
+            let out0 ← evalBranch pack lvl b0Key "zero" "case 0" [liveSubs[0]!] b0Steps (indent ++ "  ") extraPeekNames
+            let out1 ← evalBranch pack lvl b1Key "succ" s!"case succ {dName} with {ihName}" [liveSubs[1]!] b1Steps (indent ++ "  ") extraPeekNames
             allBranches := allBranches ++ out0.branches ++ out1.branches
             allSnaps := allSnaps ++ [{
               stepKey, stepIndex := idx
@@ -655,7 +678,7 @@ private partial def evalBranch
         if tgtName == "" then
           let err : TreeError := {
             stepKey, branchKey, stepIndex := idx
-            friendly := "Pick a variable or assumption inside the cases block first!"
+            friendly := "Pick a variable or assumption inside the cases block first."
             leanMessage := "missing cases target"
           }
           ownErr := some err
@@ -675,6 +698,7 @@ private partial def evalBranch
           break
         | .ok (tacStx, tName) =>
           let preFVars ← getCurrentFVarIds headGoal
+          let savedCases ← Term.saveState
           match (← runTacticChecked pack stepKey branchKey idx "cases" "" false headGoal restGoals tacStx) with
           | .error err =>
             ownErr := some err
@@ -686,6 +710,16 @@ private partial def evalBranch
               renamedSubs := renamedSubs ++ [← renameCasesSubgoal preFVars sg]
 
             if renamedSubs.isEmpty then
+              if !step.branches.isEmpty then
+                savedCases.restore
+                let err : TreeError := {
+                  stepKey, branchKey, stepIndex := idx
+                  friendly := s!"cases {tName} closes the goal directly and does not take sub-branches."
+                  leanMessage := s!"unexpected {step.branches.length} branches on 0-subgoal cases"
+                }
+                ownErr := some err
+                allErrors := allErrors ++ [err]
+                break
               -- 0 subgoals (e.g., `False` or `x ∈ ∅`): goal closed cleanly
               curGoals := restGoals
               let snapState ← extractState curGoals
@@ -694,6 +728,16 @@ private partial def evalBranch
               prevGoal := lastGoal
               lastGoal := snapState.goals.head?
             else if renamedSubs.length == 1 then
+              if !step.branches.isEmpty then
+                savedCases.restore
+                let err : TreeError := {
+                  stepKey, branchKey, stepIndex := idx
+                  friendly := s!"cases {tName} unpacks inline and does not take sub-branches."
+                  leanMessage := s!"unexpected {step.branches.length} branches on 1-subgoal cases"
+                }
+                ownErr := some err
+                allErrors := allErrors ++ [err]
+                break
               -- 1 subgoal: flows flat; emit core-compilable `have ⟨...⟩ := tName` (or `cases tName` if 0 binders)
               let (sg0, _, lbl0, _, chosen0) := renamedSubs[0]!
               curGoals := sg0 :: restGoals
@@ -707,10 +751,21 @@ private partial def evalBranch
               if chosen0.isEmpty then
                 leanLines := leanLines ++ [s!"{indent}cases {tName}"]
               else
+                extraPeekNames := extraPeekNames ++ [tName]
                 leanLines := leanLines ++ [s!"{indent}have ⟨{", ".intercalate chosen0}⟩ := {tName}"]
               prevGoal := lastGoal
               lastGoal := snapState.goals.head?
             else
+              if step.branches.length > renamedSubs.length then
+                savedCases.restore
+                let err : TreeError := {
+                  stepKey, branchKey, stepIndex := idx
+                  friendly := s!"cases {tName} produces {renamedSubs.length} branches, got {step.branches.length}."
+                  leanMessage := s!"too many branches for cases: expected <= {renamedSubs.length}, got {step.branches.length}"
+                }
+                ownErr := some err
+                allErrors := allErrors ++ [err]
+                break
               -- 2+ subgoals: dynamic C-block mouths
               let mut childKeys : List String := []
               let mut childUnsolved : List MVarId := []
@@ -721,7 +776,7 @@ private partial def evalBranch
                 let bKey := joinBranchKey stepKey bIdx
                 childKeys := childKeys ++ [bKey]
                 let bSteps := step.branches.getD bIdx []
-                let outB ← evalBranch pack lvl bKey cTag cLabel [sg] bSteps (indent ++ "  ")
+                let outB ← evalBranch pack lvl bKey cTag cLabel [sg] bSteps (indent ++ "  ") extraPeekNames
                 allBranches := allBranches ++ outB.branches
                 childSnaps := childSnaps ++ outB.snapshots
                 allErrors := allErrors ++ outB.errors
@@ -744,13 +799,22 @@ private partial def evalBranch
               lastGoal := (← extractState curGoals).goals.head?
 
       else if op == "constructor" then
+        if step.branches.length > 2 then
+          let err : TreeError := {
+            stepKey, branchKey, stepIndex := idx
+            friendly := s!"constructor accepts at most 2 branches, got {step.branches.length}."
+            leanMessage := s!"too many branches for constructor: expected <= 2, got {step.branches.length}"
+          }
+          ownErr := some err
+          allErrors := allErrors ++ [err]
+          break
         let isAndOrIff ← headGoal.withContext do
           let tgt ← whnf (← instantiateMVars (← headGoal.getType))
           pure (tgt.isAppOf ``And || tgt.isAppOf ``Iff)
         if !isAndOrIff then
           let err : TreeError := {
             stepKey, branchKey, stepIndex := idx
-            friendly := "constructor only splits 'and' (∧) or 'iff' (↔) goals. Use 'use' for ∃ / ≤!"
+            friendly := "constructor only splits 'and' (∧) or 'iff' (↔) goals. Use 'use' for ∃ / ≤."
             leanMessage := "target is not And or Iff"
           }
           ownErr := some err
@@ -776,8 +840,8 @@ private partial def evalBranch
             break
           let b0Key := joinBranchKey stepKey 0
           let b1Key := joinBranchKey stepKey 1
-          let out0 ← evalBranch pack lvl b0Key "left" "left goal" [liveSubs[0]!] (step.branches.getD 0 []) (indent ++ "  ")
-          let out1 ← evalBranch pack lvl b1Key "right" "right goal" [liveSubs[1]!] (step.branches.getD 1 []) (indent ++ "  ")
+          let out0 ← evalBranch pack lvl b0Key "left" "left goal" [liveSubs[0]!] (step.branches.getD 0 []) (indent ++ "  ") extraPeekNames
+          let out1 ← evalBranch pack lvl b1Key "right" "right goal" [liveSubs[1]!] (step.branches.getD 1 []) (indent ++ "  ") extraPeekNames
           allBranches := allBranches ++ out0.branches ++ out1.branches
           allSnaps := allSnaps ++ [{
             stepKey, stepIndex := idx
@@ -804,7 +868,16 @@ private partial def evalBranch
 
     else
       -- Linear tactic step
-      match (← buildLinearTactic pack lvl headGoal step) with
+      if !step.branches.isEmpty then
+        let err : TreeError := {
+          stepKey, branchKey, stepIndex := idx
+          friendly := s!"The '{op}' block does not accept sub-branches."
+          leanMessage := s!"unexpected {step.branches.length} branches on linear step '{op}'"
+        }
+        ownErr := some err
+        allErrors := allErrors ++ [err]
+        break
+      match (← buildLinearTactic pack lvl headGoal step extraPeekNames) with
       | .error msg =>
         let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := msg, leanMessage := msg }
         ownErr := some err
@@ -848,7 +921,7 @@ private partial def evalBranch
     usedArg := usedArg
   }
 
-/-! ### Top-Level Level Evaluation & Triple-Locked Kernel Verification -/
+/-! ### Top-Level Level Evaluation & Kernel Verification -/
 
 private def makeCoreContext (pack : GamePack) (initHB : Nat) : Core.Context := {
   fileName := "<proofscratch>"
@@ -906,6 +979,8 @@ def evalLevel (env : Environment) (pack : GamePack) (lvl : LevelSpec) (steps : L
   let initHB ← IO.getNumHeartbeats
 
   let action : TermElabM EvalResult := do
+    for ns in pack.openNamespaces do
+      Lean.activateScoped ns
     let rootMVar ← mkFreshExprSyntheticOpaqueMVar goalType
     let rootId := rootMVar.mvarId!
     let (introFVars, startGoal) ← rootId.introN lvl.binderNames.length lvl.binderNames
@@ -937,16 +1012,16 @@ def evalLevel (env : Environment) (pack : GamePack) (lvl : LevelSpec) (steps : L
       let proof ← instantiateMVars rootMVar
       if proof.hasSorry then
         sorryCount := 1
-      else if proof.hasExprMVar then
+      else if proof.hasMVar then
         errors := errors ++ [{
           stepKey := "kernel", branchKey := "", stepIndex := steps.length
-          friendly := "Part of the proof still has an unresolved placeholder. Try supplying explicit arguments!"
+          friendly := "Part of the proof still has an unresolved placeholder. Try supplying explicit arguments."
           leanMessage := "proof contains unassigned metavariables"
         }]
       else if proof.sizeWithoutSharing > maxProofExprSize then
         errors := errors ++ [{
           stepKey := "kernel", branchKey := "", stepIndex := steps.length
-          friendly := "The generated proof term grew too large for verification. Try a shorter proof!"
+          friendly := "The generated proof term grew too large for verification. Try a shorter proof."
           leanMessage := s!"proof size {proof.sizeWithoutSharing} exceeds max {maxProofExprSize}"
         }]
       else
@@ -993,6 +1068,23 @@ def evalLevel (env : Environment) (pack : GamePack) (lvl : LevelSpec) (steps : L
               leanMessage := kMsg
             }]
 
+    let postErr? : Option TreeError :=
+      if out.errors.isEmpty && !errors.isEmpty then errors.head?
+      else if sorryCount > 0 then
+        some {
+          stepKey := "kernel", branchKey := "", stepIndex := steps.length
+          friendly := "Proof contains sorry and cannot be verified."
+          leanMessage := "proof uses sorry"
+        }
+      else none
+    let finalBranches :=
+      match postErr? with
+      | none => out.branches
+      | some pErr =>
+        out.branches.map fun b =>
+          if b.branchKey == "" then { b with solved := false, error := b.error.orElse fun _ => some pErr }
+          else b
+
     let finalState ← extractState out.unsolvedGoals
     let leanSolved := errors.isEmpty && out.unsolvedGoals.isEmpty && sorryCount == 0 && kernelVerified
     let mut solved := leanSolved
@@ -1008,7 +1100,7 @@ def evalLevel (env : Environment) (pack : GamePack) (lvl : LevelSpec) (steps : L
     pure {
       packId := pack.id, worldId := lvl.worldId, levelId := lvl.id
       initial := initState
-      branches := out.branches
+      branches := finalBranches
       snapshots := out.snapshots
       objects := finalState.objects
       assumptions := finalState.assumptions

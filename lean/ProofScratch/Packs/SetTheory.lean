@@ -1,7 +1,7 @@
 /-
   ProofScratch.Packs.SetTheory
-  Game Pack 2: Set Theory Game — 5 Worlds, 24 Kernel-Verified Levels.
-  Inspired by Daniel Velleman's Set Theory Game on adam.math.hhu.de.
+  Game Pack 2: Set Theory Game (5 Worlds, 24 Levels).
+  Inspired by Daniel Velleman's Set Theory Game.
 -/
 import ProofScratch.SetTheory
 import ProofScratch.GameSchema
@@ -86,24 +86,24 @@ private def unionDone : List String := interDone ++ ["subset_union_left", "subse
 
 def subsetWorld : WorldSpec := {
   id := "subset", title := "Subset World", shortTitle := "Subsets"
-  description := "Master set membership ∈, subset inclusion ⊆, and extensionality."
+  description := "Learn set membership ∈, subset inclusion ⊆, and extensionality."
   icon := "⭕", tier := 0, requires := []
   levels := [
     {
       packId := "set_theory", worldId := "subset", id := 1, slug := "L1"
-      title := "Membership exact", subtitle := "Use exact when x ∈ A is already in your assumptions."
+      title := "Membership exact", subtitle := "Close the goal with exact when x ∈ A is already assumed."
       propName := ``p_set_1_1, binderNames := [`U, `x, `A, `h]
       allowedTactics := ["exact"], allowedRules := []
       unlockBanner := "Unlocked: exact on set membership"
-      hint := "Snap exact h!"
+      hint := "Snap exact h."
     },
     {
       packId := "set_theory", worldId := "subset", id := 2, slug := "L2"
-      title := "subset_refl", subtitle := "A ⊆ A means ∀ x, x ∈ A → x ∈ A. Pull x and h in with intro!"
+      title := "subset_refl", subtitle := "A ⊆ A means ∀ x, x ∈ A → x ∈ A. Pull x and h into scope with intro."
       propName := ``p_set_1_2, ownTheoremName := some ``SetGame.subset_refl, binderNames := [`U, `A]
       allowedTactics := ["intro", "exact"], allowedRules := []
       unlockBanner := "Unlocked: intro block"
-      hint := "Snap intro twice (for x and h), then exact h!"
+      hint := "Snap intro twice (for x and h), then exact h."
     },
     {
       packId := "set_theory", worldId := "subset", id := 3, slug := "L3"
@@ -111,7 +111,7 @@ def subsetWorld : WorldSpec := {
       propName := ``p_set_1_3, ownTheoremName := some ``SetGame.subset_trans, binderNames := [`U, `A, `B, `C, `h1, `h2]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := ["subset_refl"]
       unlockBanner := "Unlocked: apply block"
-      hint := "intro x, intro hx, apply h2, apply h1, exact hx!"
+      hint := "Snap intro x, intro hx, apply h2, apply h1, and exact hx."
     },
     {
       packId := "set_theory", worldId := "subset", id := 4, slug := "L4"
@@ -119,7 +119,7 @@ def subsetWorld : WorldSpec := {
       propName := ``p_set_1_4, binderNames := [`U, `A, `B, `h1, `h2]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := ["subset_antisymm", "subset_refl", "subset_trans"]
       unlockBanner := "Unlocked: subset_antisymm"
-      hint := "exact subset_antisymm h1 h2!"
+      hint := "Snap exact subset_antisymm h1 h2."
     },
     {
       packId := "set_theory", worldId := "subset", id := 5, slug := "L5", isBoss := true
@@ -127,7 +127,7 @@ def subsetWorld : WorldSpec := {
       propName := ``p_set_1_5, ownTheoremName := some ``SetGame.empty_subset, binderNames := [`U, `A]
       allowedTactics := ["intro", "cases", "exact", "contradiction"], allowedRules := ["subset_antisymm", "mem_empty_iff"]
       unlockBanner := "Unlocked: cases (on ∅ / False)"
-      hint := "intro x, intro h, then cases h (since x ∈ ∅ is False)!"
+      hint := "Snap intro x, intro h, then cases h (since x ∈ ∅ is False)."
     }
   ]
 }
@@ -144,7 +144,7 @@ def complementWorld : WorldSpec := {
       allowedTactics := ["exact", "rw"], allowedRules := subDone
       allowAtHyp := true
       unlockBanner := "Unlocked: mem_compl_iff"
-      hint := "Snap exact h!"
+      hint := "Snap exact h."
     },
     {
       packId := "set_theory", worldId := "complement", id := 2, slug := "L2"
@@ -153,7 +153,7 @@ def complementWorld : WorldSpec := {
       allowedTactics := ["intro", "apply", "exact", "rw"], allowedRules := subDone
       allowAtHyp := true
       unlockBanner := "Practice: intro on negation (x ∈ Aᶜ → x ∈ A → False)"
-      hint := "intro x, intro hnb, intro ha, apply hnb, apply h, exact ha!"
+      hint := "Snap intro x, intro hnb, intro ha, apply hnb, apply h, and exact ha."
     },
     {
       packId := "set_theory", worldId := "complement", id := 3, slug := "L3"
@@ -161,39 +161,39 @@ def complementWorld : WorldSpec := {
       propName := ``p_set_2_3, ownTheoremName := some ``SetGame.subset_compl_compl, binderNames := [`U, `A]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := subDone ++ ["compl_subset_compl"]
       unlockBanner := "Unlocked: compl_subset_compl"
-      hint := "intro x, intro ha, intro hna, apply hna, exact ha!"
+      hint := "Snap intro x, intro ha, intro hna, apply hna, and exact ha."
     },
     {
       packId := "set_theory", worldId := "complement", id := 4, slug := "L4"
-      title := "compl_compl_subset", subtitle := "Use classical proof by contradiction (by_contra_mem) for Aᶜᶜ ⊆ A."
+      title := "compl_compl_subset", subtitle := "Prove Aᶜᶜ ⊆ A by contradiction with by_contra_mem."
       propName := ``p_set_2_4, ownTheoremName := some ``SetGame.compl_compl_subset, binderNames := [`U, `A]
       allowedTactics := ["intro", "apply", "exact"], allowedRules := subDone ++ ["compl_subset_compl", "subset_compl_compl"]
       unlockBanner := "Unlocked: by_contra_mem"
-      hint := "intro x, intro h, apply by_contra_mem, exact h!"
+      hint := "Snap intro x, intro h, apply by_contra_mem, and exact h."
     },
     {
       packId := "set_theory", worldId := "complement", id := 5, slug := "L5", isBoss := true
-      title := "Boss: compl_compl", subtitle := "Prove Aᶜᶜ = A using subset_antisymm!"
+      title := "Boss: compl_compl", subtitle := "Prove Aᶜᶜ = A with subset_antisymm."
       propName := ``p_set_2_5, ownTheoremName := some ``SetGame.compl_compl, binderNames := [`U, `A]
       allowedTactics := ["apply", "exact"], allowedRules := subDone ++ ["compl_subset_compl", "subset_compl_compl", "compl_compl_subset"]
       unlockBanner := "Unlocked: compl_compl_subset"
-      hint := "exact subset_antisymm (compl_compl_subset A) (subset_compl_compl A)!"
+      hint := "Snap exact subset_antisymm (compl_compl_subset A) (subset_compl_compl A)."
     }
   ]
 }
 
 def intersectionWorld : WorldSpec := {
   id := "intersection", title := "Intersection World", shortTitle := "Intersection ∩"
-  description := "Use constructor and cases on ∧ to prove intersection laws."
+  description := "Build and unpack conjunctions with constructor and cases to prove intersection laws."
   icon := "∩", tier := 1, requires := ["subset"]
   levels := [
     {
       packId := "set_theory", worldId := "intersection", id := 1, slug := "L1"
-      title := "inter_subset_left", subtitle := "Unpack x ∈ A ∩ B with flat cases!"
+      title := "inter_subset_left", subtitle := "Unpack x ∈ A ∩ B with flat cases."
       propName := ``p_set_3_1, ownTheoremName := some ``SetGame.inter_subset_left, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "cases", "exact"], allowedRules := compDone
       unlockBanner := "Unlocked: flat cases unpack on A ∩ B (∧)"
-      hint := "intro x, intro h, cases h (unpacks h1 : x ∈ A, h2 : x ∈ B), exact h1!"
+      hint := "Snap intro x, intro h, cases h (gives h1 : x ∈ A, h2 : x ∈ B), then exact h1."
     },
     {
       packId := "set_theory", worldId := "intersection", id := 2, slug := "L2"
@@ -201,15 +201,15 @@ def intersectionWorld : WorldSpec := {
       propName := ``p_set_3_2, ownTheoremName := some ``SetGame.inter_subset_right, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "cases", "exact"], allowedRules := compDone ++ ["inter_subset_left"]
       unlockBanner := "Unlocked: inter_subset_left"
-      hint := "intro x, intro h, cases h, exact h2!"
+      hint := "Snap intro x, intro h, cases h, and exact h2."
     },
     {
       packId := "set_theory", worldId := "intersection", id := 3, slug := "L3"
-      title := "subset_inter", subtitle := "Split x ∈ B ∩ C into two branches using constructor!"
+      title := "subset_inter", subtitle := "Split x ∈ B ∩ C into two branches with constructor."
       propName := ``p_set_3_3, ownTheoremName := some ``SetGame.subset_inter, binderNames := [`U, `A, `B, `C, `h1, `h2]
       allowedTactics := ["intro", "constructor", "apply", "exact"], allowedRules := compDone ++ ["inter_subset_left", "inter_subset_right"]
-      unlockBanner := "Unlocked: C-shaped constructor block!"
-      hint := "intro x, intro hx, constructor: left branch apply h1 + exact hx; right branch apply h2 + exact hx!"
+      unlockBanner := "Unlocked: C-shaped constructor block"
+      hint := "Snap intro x, intro hx, constructor. In the left branch apply h1 and exact hx; in the right branch apply h2 and exact hx."
     },
     {
       packId := "set_theory", worldId := "intersection", id := 4, slug := "L4"
@@ -218,7 +218,7 @@ def intersectionWorld : WorldSpec := {
       allowedTactics := ["intro", "cases", "constructor", "apply", "exact"]
       allowedRules := compDone ++ ["inter_subset_left", "inter_subset_right", "subset_inter"]
       unlockBanner := "Unlocked: subset_inter"
-      hint := "apply subset_antisymm, then use subset_inter with inter_subset_right & inter_subset_left!"
+      hint := "Apply subset_antisymm, then combine subset_inter with inter_subset_right and inter_subset_left."
     },
     {
       packId := "set_theory", worldId := "intersection", id := 5, slug := "L5", isBoss := true
@@ -227,39 +227,39 @@ def intersectionWorld : WorldSpec := {
       allowedTactics := ["intro", "cases", "constructor", "apply", "exact"]
       allowedRules := compDone ++ ["inter_subset_left", "inter_subset_right", "subset_inter", "inter_comm"]
       unlockBanner := "Unlocked: inter_comm"
-      hint := "apply subset_antisymm (creates 2 goals); in each direction intro x, intro h, unpack with cases, and rebuild with constructor!"
+      hint := "Apply subset_antisymm (two goals). In each direction snap intro x, intro h, unpack with cases, and rebuild with constructor."
     }
   ]
 }
 
 def unionWorld : WorldSpec := {
   id := "union", title := "Union World", shortTitle := "Union ∪"
-  description := "Master left, right, and C-block cases on ∨ for set unions."
+  description := "Prove union laws with left, right, and two-branch cases on ∨."
   icon := "∪", tier := 2, requires := ["intersection"]
   levels := [
     {
       packId := "set_theory", worldId := "union", id := 1, slug := "L1"
-      title := "subset_union_left", subtitle := "Prove A ⊆ A ∪ B using left."
+      title := "subset_union_left", subtitle := "Prove A ⊆ A ∪ B with left."
       propName := ``p_set_4_1, ownTheoremName := some ``SetGame.subset_union_left, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "left", "exact"], allowedRules := interDone
       unlockBanner := "Unlocked: left block (for ∪)"
-      hint := "intro x, intro h, left, exact h!"
+      hint := "Snap intro x, intro h, left, and exact h."
     },
     {
       packId := "set_theory", worldId := "union", id := 2, slug := "L2"
-      title := "subset_union_right", subtitle := "Prove B ⊆ A ∪ B using right."
+      title := "subset_union_right", subtitle := "Prove B ⊆ A ∪ B with right."
       propName := ``p_set_4_2, ownTheoremName := some ``SetGame.subset_union_right, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "right", "exact"], allowedRules := interDone ++ ["subset_union_left"]
       unlockBanner := "Unlocked: right block (for ∪)"
-      hint := "intro x, intro h, right, exact h!"
+      hint := "Snap intro x, intro h, right, and exact h."
     },
     {
       packId := "set_theory", worldId := "union", id := 3, slug := "L3"
-      title := "union_subset", subtitle := "Split x ∈ A ∪ B into two cases with C-block cases!"
+      title := "union_subset", subtitle := "Split x ∈ A ∪ B into two cases with C-block cases."
       propName := ``p_set_4_3, ownTheoremName := some ``SetGame.union_subset, binderNames := [`U, `A, `B, `C, `h1, `h2]
       allowedTactics := ["intro", "cases", "apply", "exact"], allowedRules := interDone ++ ["subset_union_left", "subset_union_right"]
       unlockBanner := "Unlocked: 2-branch cases on A ∪ B"
-      hint := "intro x, intro h, cases h: left branch apply h1 + exact h3; right branch apply h2 + exact h3!"
+      hint := "Snap intro x, intro h, cases h. In the left branch apply h1 and exact h3; in the right branch apply h2 and exact h3."
     },
     {
       packId := "set_theory", worldId := "union", id := 4, slug := "L4"
@@ -268,7 +268,7 @@ def unionWorld : WorldSpec := {
       allowedTactics := ["intro", "cases", "left", "right", "apply", "exact"]
       allowedRules := interDone ++ ["subset_union_left", "subset_union_right", "union_subset"]
       unlockBanner := "Unlocked: union_subset"
-      hint := "Use subset_antisymm + union_subset with subset_union_right & subset_union_left!"
+      hint := "Combine subset_antisymm and union_subset with subset_union_right and subset_union_left."
     },
     {
       packId := "set_theory", worldId := "union", id := 5, slug := "L5", isBoss := true
@@ -277,14 +277,14 @@ def unionWorld : WorldSpec := {
       allowedTactics := ["intro", "cases", "left", "right", "apply", "exact"]
       allowedRules := interDone ++ ["subset_union_left", "subset_union_right", "union_subset", "union_comm"]
       unlockBanner := "Unlocked: union_comm"
-      hint := "apply subset_antisymm, then split nested unions with cases and route each element using left / right!"
+      hint := "Apply subset_antisymm, then split nested unions with cases and route each element with left and right."
     }
   ]
 }
 
 def demorganWorld : WorldSpec := {
   id := "demorgan", title := "De Morgan & Distributivity World", shortTitle := "De Morgan"
-  description := "The Set Theory summit: prove De Morgan's Laws and full ∩/∪ distributivity!"
+  description := "Prove De Morgan's laws and distributivity of ∩ and ∪."
   icon := "🏛️", tier := 3, requires := ["complement", "union"]
   levels := [
     {
@@ -293,17 +293,17 @@ def demorganWorld : WorldSpec := {
       propName := ``p_set_5_1, ownTheoremName := some ``SetGame.compl_union, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "cases", "constructor", "left", "right", "apply", "exact", "have"]
       allowedRules := unionDone
-      unlockBanner := "De Morgan I: Constructive!"
-      hint := "apply subset_antisymm; forward uses constructor + apply h + left/right; backward unpacks ∧ and ∨!"
+      unlockBanner := "De Morgan I (constructive)"
+      hint := "Apply subset_antisymm. Forward builds Aᶜ ∩ Bᶜ with constructor, apply h, and left/right; backward unpacks ∧ and ∨."
     },
     {
       packId := "set_theory", worldId := "demorgan", id := 2, slug := "L2"
-      title := "De Morgan II: (A ∩ B)ᶜ", subtitle := "Prove (A ∩ B)ᶜ = Aᶜ ∪ Bᶜ using excluded middle (mem_or_not_mem)!"
+      title := "De Morgan II: (A ∩ B)ᶜ", subtitle := "Prove (A ∩ B)ᶜ = Aᶜ ∪ Bᶜ with excluded middle (mem_or_not_mem)."
       propName := ``p_set_5_2, ownTheoremName := some ``SetGame.compl_inter, binderNames := [`U, `A, `B]
       allowedTactics := ["intro", "cases", "constructor", "left", "right", "apply", "exact", "have"]
       allowedRules := unionDone ++ ["compl_union"]
-      unlockBanner := "Tip: have hem := mem_or_not_mem x A, then cases hem!"
-      hint := "Forward: have hem := mem_or_not_mem x A, cases hem -> if x ∈ A go right (show x ∉ B), else go left!"
+      unlockBanner := "Tip: have hem := mem_or_not_mem x A, then cases hem"
+      hint := "Forward: build have hem := mem_or_not_mem x A and split with cases hem. If x ∈ A go right (show x ∉ B); otherwise go left."
     },
     {
       packId := "set_theory", worldId := "demorgan", id := 3, slug := "L3"
@@ -312,16 +312,16 @@ def demorganWorld : WorldSpec := {
       allowedTactics := ["intro", "cases", "constructor", "left", "right", "apply", "exact"]
       allowedRules := unionDone ++ ["compl_union", "compl_inter"]
       unlockBanner := "Distributivity I"
-      hint := "apply subset_antisymm; unpack ∩ and ∪ with cases and rebuild with left/right + constructor!"
+      hint := "Apply subset_antisymm, then unpack ∩ and ∪ with cases and rebuild with left/right and constructor."
     },
     {
       packId := "set_theory", worldId := "demorgan", id := 4, slug := "L4", isBoss := true
-      title := "Boss: ∪ Distributes Over ∩", subtitle := "Prove A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)!"
+      title := "Boss: ∪ Distributes Over ∩", subtitle := "Prove A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)."
       propName := ``p_set_5_4, ownTheoremName := some ``SetGame.union_inter_distrib, binderNames := [`U, `A, `B, `C]
       allowedTactics := ["intro", "cases", "constructor", "left", "right", "apply", "exact"]
       allowedRules := unionDone ++ ["compl_union", "compl_inter", "inter_union_distrib"]
-      unlockBanner := "Set Theory Final Boss!"
-      hint := "apply subset_antisymm; in the reverse direction unpack ∧ then split both ∨ assumptions with nested cases!"
+      unlockBanner := "Set Theory Final Boss"
+      hint := "Apply subset_antisymm. In the reverse direction unpack ∧, then split both ∨ assumptions with nested cases."
     }
   ]
 }
@@ -329,7 +329,7 @@ def demorganWorld : WorldSpec := {
 def setTheoryPack : GamePack := {
   id := "set_theory"
   title := "Set Theory Game"
-  subtitle := "5 Worlds · 24 Kernel-Verified Levels (Subsets, Complements, ∩, ∪, De Morgan)"
+  subtitle := "Subsets, complements, unions, intersections, and De Morgan's laws."
   openNamespaces := [`SetGame]
   operators := ["∩", "∪"]
   operatorSpecs := [

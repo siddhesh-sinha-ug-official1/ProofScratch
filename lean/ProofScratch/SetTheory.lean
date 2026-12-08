@@ -1,7 +1,6 @@
 /-
   ProofScratch.SetTheory
-  Self-contained, zero-Mathlib, axiom-free Set Theory definitions matching HHU Set Theory Game.
-  Uses standard Lean core `propext` + `funext` (Quot.sound) only — 0 custom axioms, 0 sorry.
+  Self-contained set theory definitions and theorems built on Lean core.
 -/
 
 namespace SetGame
@@ -9,27 +8,27 @@ namespace SetGame
 def MySet (U : Type) : Type := U → Prop
 
 def mem {U : Type} (x : U) (A : MySet U) : Prop := A x
-infix:50 " ∈ " => mem
+scoped infix:50 " ∈ " => mem
 
 def notMem {U : Type} (x : U) (A : MySet U) : Prop := ¬ (x ∈ A)
-infix:50 " ∉ " => notMem
+scoped infix:50 " ∉ " => notMem
 
 def subset {U : Type} (A B : MySet U) : Prop := ∀ x : U, x ∈ A → x ∈ B
-infix:50 " ⊆ " => subset
+scoped infix:50 " ⊆ " => subset
 
 def inter {U : Type} (A B : MySet U) : MySet U := fun x => x ∈ A ∧ x ∈ B
-infixl:70 " ∩ " => inter
+scoped infixl:70 " ∩ " => inter
 
 def union {U : Type} (A B : MySet U) : MySet U := fun x => x ∈ A ∨ x ∈ B
-infixl:65 " ∪ " => union
+scoped infixl:65 " ∪ " => union
 
 def compl {U : Type} (A : MySet U) : MySet U := fun x => x ∉ A
-postfix:max "ᶜ" => compl
+scoped postfix:max "ᶜ" => compl
 
 def empty {U : Type} : MySet U := fun _ => False
 scoped notation "∅" => empty
 
-/-! ### Foundational Set Theory Axioms (0 custom axioms, 0 sorry) -/
+/-! ### Foundational Set Theory Lemmas -/
 
 theorem subset_antisymm {U : Type} {A B : MySet U} (h1 : A ⊆ B) (h2 : B ⊆ A) : A = B :=
   funext fun x => propext ⟨h1 x, h2 x⟩
@@ -45,9 +44,6 @@ theorem mem_compl_iff {U : Type} (x : U) (A : MySet U) : x ∈ Aᶜ ↔ x ∉ A 
 
 theorem mem_empty_iff {U : Type} (x : U) : x ∈ (∅ : MySet U) ↔ False :=
   Iff.rfl
-
-theorem not_not_mem {U : Type} {x : U} {A : MySet U} : (¬ (x ∉ A)) ↔ x ∈ A :=
-  Classical.not_not
 
 theorem by_contra_mem {U : Type} {x : U} {A : MySet U} (h : x ∉ A → False) : x ∈ A :=
   Classical.byContradiction h

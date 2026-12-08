@@ -46,7 +46,6 @@ structure LevelSpec where
   allowReverse : Bool := true
   allowArgs : Bool := true
   allowAtHyp : Bool := false
-  allowOcc : Bool := false
   requireReverse : Bool := false
   requireArg : Bool := false
   unlockBanner : String
@@ -95,13 +94,43 @@ def GamePack.allForbiddenTheorems (p : GamePack) : List Lean.Name :=
     acc ++ w.levels.filterMap (·.ownTheoremName)
   ) []
 
-/-- Deterministic startup validation ensuring zero ghost rules, broken prerequisites, or duplicate IDs. -/
+/-- Startup validation for pack metadata, rules, operator specs, and level references. -/
 def validateAllPacks (packs : List GamePack) : Except String Unit := do
   let mut seenPacks : List String := []
   for pack in packs do
     if seenPacks.contains pack.id then
       throw s!"Duplicate pack id '{pack.id}'"
     seenPacks := pack.id :: seenPacks
+
+    let mut seenRules : List String := []
+    for r in pack.rules do
+      if seenRules.contains r.id then
+        throw s!"Pack '{pack.id}' has duplicate rule id '{r.id}'"
+      seenRules := r.id :: seenRules
+
+    let mut seenOpSpecs : List (String × Nat) := []
+    for sp in pack.operatorSpecs do
+      if sp.symbol.isEmpty then
+        throw s!"Pack '{pack.id}' has operator spec with empty symbol"
+      match sp.notationKind with
+      | .binaryInfix =>
+        if sp.arity != 2 then
+          throw s!"Pack '{pack.id}' binaryInfix operator '{sp.symbol}' must have arity 2 (got {sp.arity})"
+      | .unaryPrefix =>
+        if sp.arity != 1 then
+          throw s!"Pack '{pack.id}' unaryPrefix operator '{sp.symbol}' must have arity 1 (got {sp.arity})"
+      | .fnApp =>
+        if sp.arity < 1 then
+          throw s!"Pack '{pack.id}' fnApp operator '{sp.symbol}' must have arity >= 1 (got {sp.arity})"
+      let key := (sp.symbol, sp.arity)
+      if seenOpSpecs.contains key then
+        throw s!"Pack '{pack.id}' has duplicate operator spec ({sp.symbol}, arity {sp.arity})"
+      seenOpSpecs := key :: seenOpSpecs
+
+    for opSym in pack.operators do
+      if !(pack.operatorSpecs.any fun sp => sp.symbol == opSym) then
+        throw s!"Pack '{pack.id}' declares operator '{opSym}' without a matching OperatorSpec"
+
     let worldIds := pack.worlds.map (·.id)
     let mut seenWorlds : List String := []
     for world in pack.worlds do
@@ -113,10 +142,23 @@ def validateAllPacks (packs : List GamePack) : Except String Unit := do
           throw s!"World '{pack.id}/{world.id}' requires unknown world '{req}'"
       let mut seenLevels : List Nat := []
       for lvl in world.levels do
+        if lvl.packId != pack.id then
+          throw s!"Level '{pack.id}/{world.id}/{lvl.id}' has mismatched packId '{lvl.packId}'"
+        if lvl.worldId != world.id then
+          throw s!"Level '{pack.id}/{world.id}/{lvl.id}' has mismatched worldId '{lvl.worldId}'"
         if seenLevels.contains lvl.id then
           throw s!"Duplicate level id '{pack.id}/{world.id}/{lvl.id}'"
         seenLevels := lvl.id :: seenLevels
+        let mut seenTacs : List String := []
+        for tac in lvl.allowedTactics do
+          if seenTacs.contains tac then
+            throw s!"Level '{pack.id}/{world.id}/{lvl.id}' has duplicate allowed tactic '{tac}'"
+          seenTacs := tac :: seenTacs
+        let mut seenAllowed : List String := []
         for rid in lvl.allowedRules do
+          if seenAllowed.contains rid then
+            throw s!"Level '{pack.id}/{world.id}/{lvl.id}' has duplicate allowed rule '{rid}'"
+          seenAllowed := rid :: seenAllowed
           if (pack.findRule? rid).isNone then
             throw s!"Level '{pack.id}/{world.id}/{lvl.id}' references unregistered rule '{rid}'"
   pure ()

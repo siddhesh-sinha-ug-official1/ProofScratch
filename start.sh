@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command launcher for ProofScratch on macOS / Linux
+# Launcher for ProofScratch on macOS / Linux
 #   ./start.sh                    -> Local Web App (http://127.0.0.1:4317)
 #   ./start.sh --desktop          -> Native Flutter Desktop App (direct Lean 4, no Node needed)
 #   ./start.sh --lan [--port N]   -> Host on Wi-Fi LAN for classrooms & study groups
@@ -7,7 +7,6 @@
 
 set -euo pipefail
 
-# Symlink-safe script root resolution
 SOURCE="${BASH_SOURCE[0]}"
 while [ -L "$SOURCE" ]; do
   DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
@@ -16,14 +15,15 @@ while [ -L "$SOURCE" ]; do
 done
 PROJECT_ROOT="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
 
-MODE="web"
+DESKTOP=0
+LAN=0
 REBUILD=0
 PORT="${PORT:-4317}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --desktop) MODE="desktop" ;;
-    --lan)     MODE="lan" ;;
+    --desktop) DESKTOP=1 ;;
+    --lan)     LAN=1 ;;
     --rebuild) REBUILD=1 ;;
     --port)
       shift
@@ -39,6 +39,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$DESKTOP" -eq 1 ] && [ "$LAN" -eq 1 ]; then
+  echo "[ProofScratch] Cannot combine --desktop and --lan. Use --desktop for the native app or --lan to host the web server on LAN." >&2
+  exit 1
+fi
 
 if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
   echo "[ProofScratch] Invalid port '$PORT'. Expected an integer in 1..65535." >&2
@@ -59,33 +64,33 @@ export PATH="$ELAN_HOME/toolchains/$TOOLCHAIN_DIR/bin:$ELAN_HOME/bin:$PATH"
 export PROOFSCRATCH_TMP_DIR="$PROJECT_ROOT/.cache/tmp"
 mkdir -p "$PROOFSCRATCH_TMP_DIR"
 
-if ! command -v lake >/dev/null 2>&1; then
-  echo "[ProofScratch] Lean 4 (elan/lake) not found!" >&2
-  echo "Install elan from https://github.com/leanprover/elan/releases, then run:" >&2
-  echo "  elan toolchain install $TOOLCHAIN_SPEC" >&2
-  exit 1
-fi
-
 ENGINE_BIN="$PROJECT_ROOT/lean/.lake/build/bin/proofscratch-engine"
 if [ "$REBUILD" -eq 1 ] || [ ! -f "$ENGINE_BIN" ]; then
+  if ! command -v lake >/dev/null 2>&1; then
+    echo "[ProofScratch] Lean 4 (elan/lake) not found!" >&2
+    echo "Install elan from https://github.com/leanprover/elan/releases, then run:" >&2
+    echo "  elan toolchain install $TOOLCHAIN_SPEC" >&2
+    exit 1
+  fi
   echo "[ProofScratch] Building Lean engine ($TOOLCHAIN_SPEC)..."
   (cd "$PROJECT_ROOT/lean" && lake build)
 fi
 
-if [ "$MODE" = "desktop" ]; then
-  if ! command -v flutter >/dev/null 2>&1; then
-    echo "[ProofScratch] Flutter SDK not found on PATH. Install Flutter 3.50.1 from https://docs.flutter.dev/get-started/install" >&2
-    exit 1
-  fi
+if [ "$DESKTOP" -eq 1 ]; then
   if [ "$(uname -s)" = "Darwin" ]; then
     APP_BUNDLE="$PROJECT_ROOT/app/build/macos/Build/Products/Release/proofscratch_app.app"
     APP_EXEC="$APP_BUNDLE/Contents/MacOS/proofscratch_app"
     if [ "$REBUILD" -eq 1 ] || [ ! -x "$APP_EXEC" ]; then
+      if ! command -v flutter >/dev/null 2>&1; then
+        echo "[ProofScratch] Flutter SDK not found on PATH. Install Flutter from https://docs.flutter.dev/get-started/install" >&2
+        exit 1
+      fi
       echo "[ProofScratch] Building macOS Desktop app..."
       (cd "$PROJECT_ROOT/app" && flutter build macos --release --suppress-analytics)
     fi
-    echo "[ProofScratch] Opening $APP_BUNDLE ..."
-    open "$APP_BUNDLE"
+    echo "[ProofScratch] Launching $APP_EXEC ..."
+    cd "$PROJECT_ROOT"
+    exec "$APP_EXEC"
   else
     ARCH="$(uname -m)"
     case "$ARCH" in
@@ -94,13 +99,17 @@ if [ "$MODE" = "desktop" ]; then
     esac
     LINUX_BIN="$PROJECT_ROOT/app/build/linux/$LINUX_ARCH/release/bundle/proofscratch_app"
     if [ "$REBUILD" -eq 1 ] || [ ! -x "$LINUX_BIN" ]; then
+      if ! command -v flutter >/dev/null 2>&1; then
+        echo "[ProofScratch] Flutter SDK not found on PATH. Install Flutter from https://docs.flutter.dev/get-started/install" >&2
+        exit 1
+      fi
       echo "[ProofScratch] Building Linux Desktop app..."
       (cd "$PROJECT_ROOT/app" && flutter build linux --release --suppress-analytics)
     fi
     echo "[ProofScratch] Launching $LINUX_BIN ..."
+    cd "$PROJECT_ROOT"
     exec "$LINUX_BIN"
   fi
-  exit 0
 fi
 
 if ! command -v node >/dev/null 2>&1; then
@@ -117,7 +126,7 @@ fi
 if [ "$REBUILD" -eq 1 ] || [ ! -f "$PROJECT_ROOT/app/build/web/index.html" ]; then
   if ! command -v flutter >/dev/null 2>&1; then
     echo "[ProofScratch] Flutter Web UI not built yet and Flutter SDK not found on PATH." >&2
-    echo "Install Flutter 3.50.1 and run: (cd app && flutter build web --release --no-web-resources-cdn --suppress-analytics)" >&2
+    echo "Install Flutter and run: (cd app && flutter build web --release --no-web-resources-cdn --suppress-analytics)" >&2
     exit 1
   fi
   echo "[ProofScratch] Building offline Flutter Web UI bundle..."
@@ -125,9 +134,9 @@ if [ "$REBUILD" -eq 1 ] || [ ! -f "$PROJECT_ROOT/app/build/web/index.html" ]; th
 fi
 
 export PORT
-if [ "$MODE" = "lan" ]; then
+if [ "$LAN" -eq 1 ]; then
   export HOST="0.0.0.0"
-  echo "[ProofScratch] Hosting on Wi-Fi LAN (0.0.0.0:$PORT) — share any LAN URL printed below."
+  echo "[ProofScratch] Hosting on Wi-Fi LAN (0.0.0.0:$PORT). Share any LAN URL printed below."
 else
   export HOST="${HOST:-127.0.0.1}"
   echo "[ProofScratch] Starting server at http://$HOST:$PORT ..."
