@@ -27,11 +27,16 @@ def maxNumericLit : Nat := 50
 def maxOccIndex : Nat := 64
 def maxBranchesPerStep : Nat := 8
 def maxFormattedStrLen : Nat := 16384
+def maxResponseBytes : Nat := 1048576
 
 def reservedKeywords : List String := [
   "sorry", "admit", "rfl", "nomatch", "nofun", "opaque",
   "by", "let", "fun", "match", "with", "where", "in", "do", "if",
   "then", "else", "have", "show", "from", "theorem", "def", "lemma", "axiom",
+  "forall", "exists", "class", "instance", "structure", "inductive",
+  "section", "end", "namespace", "open", "import", "calc", "syntax", "macro",
+  "set_option", "at", "using", "mut", "return", "for", "while", "repeat",
+  "try", "catch", "finally", "variable", "universe", "abbrev", "example",
   "Type", "Prop", "Sort", "true", "false"
 ]
 
@@ -49,8 +54,13 @@ def truncateFormatted (s : String) : String :=
   if s.length <= maxFormattedStrLen then s
   else (s.take maxFormattedStrLen).toString ++ " …"
 
+def isGreekLetter (c : Char) : Bool :=
+  (c.val >= 0x0391 && c.val <= 0x03A1) ||
+  (c.val >= 0x03A3 && c.val <= 0x03A9) ||
+  (c.val >= 0x03B1 && c.val <= 0x03C9)
+
 def isIdentChar (c : Char) : Bool :=
-  c.isAlpha || c == '_' || (c.val >= 0x0370 && c.val <= 0x03FF)
+  c.isAlpha || c == '_' || isGreekLetter c
 
 def isSafeIdent (s : String) : Bool :=
   let chars := s.toList
@@ -385,8 +395,8 @@ def treeErrorToJson (e : TreeError) : Json :=
     ("stepKey", Json.str e.stepKey),
     ("branchKey", Json.str e.branchKey),
     ("stepIndex", Json.num e.stepIndex),
-    ("friendly", Json.str e.friendly),
-    ("leanMessage", Json.str e.leanMessage)
+    ("friendly", Json.str (truncateFormatted e.friendly)),
+    ("leanMessage", Json.str (truncateFormatted e.leanMessage))
   ]
 
 def branchStateToJson (b : BranchState) : Json :=
@@ -449,28 +459,36 @@ def levelMetaToJson (lvl : LevelSpec) (initial : StateSnapshot) (header : String
   ]
 
 def evalResultToJson (reqId : String) (res : EvalResult) : Json :=
-  let branchesObj := Json.mkObj (res.branches.map fun b => (b.branchKey, branchStateToJson b))
-  let stepSnapsObj := Json.mkObj (res.snapshots.map fun s => (s.stepKey, stepSnapToJson s))
-  Json.mkObj [
-    ("id", Json.str reqId),
-    ("ok", Json.bool true),
-    ("packId", Json.str res.packId),
-    ("worldId", Json.str res.worldId),
-    ("levelId", Json.num res.levelId),
-    ("initial", stateToJson res.initial),
-    ("branches", branchesObj),
-    ("stepSnapshots", stepSnapsObj),
-    ("objects", Json.arr (res.objects.map objToJson).toArray),
-    ("assumptions", Json.arr (res.assumptions.map assumptionToJson).toArray),
-    ("goals", Json.arr (res.goals.map Json.str).toArray),
-    ("errors", Json.arr (res.errors.map treeErrorToJson).toArray),
-    ("sorryCount", Json.num res.sorryCount),
-    ("kernelVerified", Json.bool res.kernelVerified),
-    ("leanSolved", Json.bool res.leanSolved),
-    ("solved", Json.bool res.solved),
-    ("masteryNudge", match res.masteryNudge with | none => Json.null | some m => Json.str m),
-    ("leanTheoremHeader", Json.str res.leanTheoremHeader),
-    ("leanProofLines", Json.arr (res.leanProofLines.map Json.str).toArray)
-  ]
+  let mkPayload (includeSnapshots : Bool) : Json :=
+    let branchesObj := Json.mkObj (res.branches.map fun b => (b.branchKey, branchStateToJson b))
+    let stepSnapsObj :=
+      if includeSnapshots then
+        Json.mkObj (res.snapshots.map fun s => (s.stepKey, stepSnapToJson s))
+      else
+        Json.mkObj []
+    Json.mkObj [
+      ("id", Json.str reqId),
+      ("ok", Json.bool true),
+      ("packId", Json.str res.packId),
+      ("worldId", Json.str res.worldId),
+      ("levelId", Json.num res.levelId),
+      ("initial", stateToJson res.initial),
+      ("branches", branchesObj),
+      ("stepSnapshots", stepSnapsObj),
+      ("objects", Json.arr (res.objects.map objToJson).toArray),
+      ("assumptions", Json.arr (res.assumptions.map assumptionToJson).toArray),
+      ("goals", Json.arr (res.goals.map Json.str).toArray),
+      ("errors", Json.arr (res.errors.map treeErrorToJson).toArray),
+      ("sorryCount", Json.num res.sorryCount),
+      ("kernelVerified", Json.bool res.kernelVerified),
+      ("leanSolved", Json.bool res.leanSolved),
+      ("solved", Json.bool res.solved),
+      ("masteryNudge", match res.masteryNudge with | none => Json.null | some m => Json.str m),
+      ("leanTheoremHeader", Json.str res.leanTheoremHeader),
+      ("leanProofLines", Json.arr (res.leanProofLines.map Json.str).toArray)
+    ]
+  let full := mkPayload true
+  if full.compress.utf8ByteSize <= maxResponseBytes then full
+  else mkPayload false
 
 end ProofScratch.Engine

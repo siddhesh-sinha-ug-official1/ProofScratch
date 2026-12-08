@@ -869,7 +869,7 @@ private def getLevelGoalType (env : Environment) (lvl : LevelSpec) : Except Stri
   | some (.defnInfo val) => .ok val.value
   | _ => .error s!"Internal error: level proposition {lvl.propName} not found."
 
-/-- Format a standalone-compilable Lean 4.33.1 theorem header directly from `introN` fvars & goal. -/
+/-- Format a project-compilable Lean 4.33.1 theorem header directly from `introN` fvars & goal. -/
 private def buildTheoremHeader (lvl : LevelSpec) (introFVars : Array FVarId) (startGoal : MVarId) : MetaM String :=
   startGoal.withContext do
     withOptions (fun o =>

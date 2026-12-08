@@ -1,8 +1,9 @@
 /-
   ProofScratch.GameSchema
   Unified schema for multi-world Lean 4 Game Packs (NNG4, Set Theory, Logic, Linear Algebra, Real Analysis).
+  Intentionally depends only on `Init` (`Lean.Name` lives in `Init.Prelude`) so the runtime proof
+  environment never pulls the Lean compiler or `Std` into user-facing proof evaluation.
 -/
-import Lean
 
 namespace ProofScratch
 

@@ -1,3 +1,10 @@
+/-
+  ProofScratch
+  Root library for the runtime proof environment and Peek Lean exports.
+  Intentionally excludes `ProofScratch.Engine.*` so `import ProofScratch` (and `importModules`
+  inside `proofscratch-engine`) depends strictly on Lean's `Init` prelude rather than the
+  full Lean compiler (`Lean.*` / `Std.*`).
+-/
 import ProofScratch.Tactics
 import ProofScratch.MyNat
 import ProofScratch.NNGTheorems
@@ -10,5 +17,3 @@ import ProofScratch.Packs.SetTheory
 import ProofScratch.Packs.Logic
 import ProofScratch.Packs.LinAlg
 import ProofScratch.Packs.RealAnalysis
-import ProofScratch.Engine.Ast
-import ProofScratch.Engine.Evaluator

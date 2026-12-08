@@ -1,5 +1,5 @@
 name = "proofscratch"
-version = "0.1.0"
+version = "1.2.0"
 defaultTargets = ["ProofScratch", "proofscratch-engine"]
 
 [[lean_lib]]
