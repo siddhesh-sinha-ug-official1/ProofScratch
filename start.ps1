@@ -32,6 +32,8 @@ if (Test-Path $ToolchainFile) {
 }
 $ToolchainDirName = $ToolchainSpec.Replace('/', '--').Replace(':', '---')
 
+$script:LastNativeExitCode = 0
+
 function Invoke-Native {
   param(
     [Parameter(Mandatory = $true)][string]$FilePath,
@@ -46,8 +48,10 @@ function Invoke-Native {
       Push-Location $WorkingDirectory
       $pushed = $true
     }
-    & $FilePath @Arguments | Out-Host
-    return [int]$LASTEXITCODE
+    # Invoke directly without piping through Out-Host so child tools keep a live TTY
+    # (enabling Flutter/Lake progress spinners and ANSI output) without capturing stdout.
+    & $FilePath @Arguments
+    $script:LastNativeExitCode = [int]$LASTEXITCODE
   } finally {
     if ($pushed) { Pop-Location }
     $ErrorActionPreference = $prevEap
@@ -87,11 +91,11 @@ if (-not (Get-Command lake -ErrorAction SilentlyContinue)) {
 # 2. Build Lean 4 engine if missing or -Rebuild requested
 $WorkerExe = Join-Path $ProjectRoot 'lean\.lake\build\bin\proofscratch-engine.exe'
 if ($Rebuild -or -not (Test-Path $WorkerExe)) {
-  Write-Host "[ProofScratch] Building Lean engine ($ToolchainSpec)..." -ForegroundColor Cyan
-  $code = Invoke-Native -FilePath 'lake' -Arguments @('build') -WorkingDirectory (Join-Path $ProjectRoot 'lean')
-  if ($code -ne 0) {
-    Write-Host "[ProofScratch] lake build failed (exit code $code)." -ForegroundColor Red
-    exit $code
+  Write-Host "[ProofScratch] Building Lean engine ($ToolchainSpec) (~25s on first build)..." -ForegroundColor Cyan
+  Invoke-Native -FilePath 'lake' -Arguments @('build') -WorkingDirectory (Join-Path $ProjectRoot 'lean')
+  if ($script:LastNativeExitCode -ne 0) {
+    Write-Host "[ProofScratch] lake build failed (exit code $($script:LastNativeExitCode))." -ForegroundColor Red
+    exit $script:LastNativeExitCode
   }
 }
 
@@ -112,11 +116,11 @@ if ($Desktop) {
       Write-Host 'Install Flutter 3.50.1 from https://docs.flutter.dev/get-started/install/windows'
       exit 1
     }
-    Write-Host '[ProofScratch] Building native Windows Desktop app...' -ForegroundColor Cyan
-    $code = Invoke-Native -FilePath $FlutterBin -Arguments @('build', 'windows', '--release', '--suppress-analytics') -WorkingDirectory (Join-Path $ProjectRoot 'app')
-    if ($code -ne 0) {
-      Write-Host "[ProofScratch] flutter build windows failed (exit code $code)." -ForegroundColor Red
-      exit $code
+    Write-Host '[ProofScratch] Building native Windows Desktop app (~45s on first C++ & AOT build)...' -ForegroundColor Cyan
+    Invoke-Native -FilePath $FlutterBin -Arguments @('build', 'windows', '--release', '--suppress-analytics') -WorkingDirectory (Join-Path $ProjectRoot 'app')
+    if ($script:LastNativeExitCode -ne 0) {
+      Write-Host "[ProofScratch] flutter build windows failed (exit code $($script:LastNativeExitCode))." -ForegroundColor Red
+      exit $script:LastNativeExitCode
     }
   }
   Write-Host "[ProofScratch] Launching Windows Desktop app: $DesktopExe" -ForegroundColor Green
@@ -150,11 +154,11 @@ if ($Rebuild -or -not (Test-Path $WebIndex)) {
     Write-Host '  cd app; flutter build web --release --no-web-resources-cdn --suppress-analytics'
     exit 1
   }
-  Write-Host '[ProofScratch] Building offline Flutter Web UI bundle...' -ForegroundColor Cyan
-  $code = Invoke-Native -FilePath $FlutterBin -Arguments @('build', 'web', '--release', '--no-web-resources-cdn', '--suppress-analytics') -WorkingDirectory (Join-Path $ProjectRoot 'app')
-  if ($code -ne 0) {
-    Write-Host "[ProofScratch] flutter build web failed (exit code $code)." -ForegroundColor Red
-    exit $code
+  Write-Host '[ProofScratch] Building offline Flutter Web UI bundle (~30s on first build)...' -ForegroundColor Cyan
+  Invoke-Native -FilePath $FlutterBin -Arguments @('build', 'web', '--release', '--no-web-resources-cdn', '--suppress-analytics') -WorkingDirectory (Join-Path $ProjectRoot 'app')
+  if ($script:LastNativeExitCode -ne 0) {
+    Write-Host "[ProofScratch] flutter build web failed (exit code $($script:LastNativeExitCode))." -ForegroundColor Red
+    exit $script:LastNativeExitCode
   }
 }
 
@@ -171,8 +175,8 @@ try {
     Write-Host "[ProofScratch] Starting server at http://127.0.0.1:$Port ..." -ForegroundColor Green
   }
   Write-Host '               Press Ctrl+C to stop cleanly.' -ForegroundColor DarkGray
-  $exitCode = Invoke-Native -FilePath 'node' -Arguments @((Join-Path $ProjectRoot 'server\index.mjs'))
-  exit $exitCode
+  Invoke-Native -FilePath 'node' -Arguments @((Join-Path $ProjectRoot 'server\index.mjs'))
+  exit $script:LastNativeExitCode
 } finally {
   $env:PORT = $prevPort
   $env:HOST = $prevHost
