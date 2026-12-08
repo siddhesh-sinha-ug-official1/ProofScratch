@@ -57,15 +57,15 @@ class DraggedBlockFeedback extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
-      elevation: 8,
-      shadowColor: Colors.black.withValues(alpha: 0.28),
+      elevation: 6,
+      shadowColor: ScratchPalette.inkDark.withValues(alpha: 0.25),
       borderRadius: BorderRadius.circular(10),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
           color: data.fill,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: data.border, width: 2),
+          border: Border.all(color: data.border, width: 1.8),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -74,10 +74,9 @@ class DraggedBlockFeedback extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               data.label,
-              style: mathMonoStyle.copyWith(
+              style: mathMonoBoldStyle.copyWith(
                 color: data.fg,
                 fontSize: 13,
-                fontWeight: FontWeight.w800,
               ),
             ),
           ],
@@ -141,38 +140,95 @@ class SmallBlockAction extends StatelessWidget {
   }
 }
 
-/// Interactive Scratch-style pill slot inside a snapped proof block.
+/// Scratch-style parameter slot or static label inside a snapped proof block.
+///
+/// Interactive editable parameters (`editable: true`, `faint: false`) render as
+/// crisp warm-white pills; optional placeholders (`faint: true`) render as
+/// translucent slots; read-only rule identifiers (`editable: false`) render as
+/// flat tinted tags so clickable slots remain visually unmistakable.
 class BlockPillSlot extends StatelessWidget {
   const BlockPillSlot({
     super.key,
     required this.text,
     this.faint = false,
+    this.editable = true,
     this.tooltip,
   });
 
   final String text;
   final bool faint;
+  final bool editable;
   final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final pill = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: faint
-            ? Colors.black.withValues(alpha: 0.2)
-            : Colors.white.withValues(alpha: 0.95),
+    final BoxDecoration decoration;
+    final Color textColor;
+
+    if (!editable) {
+      decoration = BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(6),
+      );
+      textColor = Colors.white;
+    } else if (faint) {
+      decoration = BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.3),
+        ),
+      );
+      textColor = Colors.white.withValues(alpha: 0.94);
+    } else {
+      decoration = BoxDecoration(
+        color: ScratchPalette.panelBg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.black.withValues(alpha: 0.18),
+        ),
+      );
+      textColor = ScratchPalette.inkDark;
+    }
+
+    final pill = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: editable ? 8.5 : 7,
+        vertical: 3.5,
       ),
+      decoration: decoration,
       child: Text(
         text,
-        style: mathMonoStyle.copyWith(
+        style: mathMonoBoldStyle.copyWith(
           fontSize: 12,
-          color: faint ? Colors.white : ScratchPalette.inkDark,
-          fontWeight: FontWeight.w800,
+          color: textColor,
         ),
       ),
     );
     return tooltip == null ? pill : Tooltip(message: tooltip!, child: pill);
+  }
+}
+
+/// Drop-insertion hairline bar shown between blocks during an active drag.
+class DropInsertionIndicator extends StatelessWidget {
+  const DropInsertionIndicator({super.key, required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 110),
+      height: visible ? 10 : 0,
+      margin:
+          visible ? const EdgeInsets.symmetric(vertical: 3) : EdgeInsets.zero,
+      decoration: visible
+          ? BoxDecoration(
+              color: ScratchPalette.brandInk.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: ScratchPalette.brandInk, width: 2),
+            )
+          : null,
+    );
   }
 }

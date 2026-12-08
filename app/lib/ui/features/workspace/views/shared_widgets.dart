@@ -1,9 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme.dart';
 
-/// Reusable section heading with colored accent dot.
+/// Reusable section heading with subtle category dot.
 class SectionHeader extends StatelessWidget {
   const SectionHeader(
     this.text,
@@ -23,8 +23,8 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Container(
-            width: 9,
-            height: 9,
+            width: 8,
+            height: 8,
             decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
@@ -33,9 +33,9 @@ class SectionHeader extends StatelessWidget {
               text,
               style: const TextStyle(
                 fontSize: 11,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.6,
-                color: ScratchPalette.inkMuted,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.55,
+                color: ScratchPalette.inkSubtle,
               ),
             ),
           ),
@@ -95,19 +95,18 @@ class ScratchChipButton extends StatelessWidget {
                 children: [
                   Text(
                     label,
-                    style: mathMonoStyle.copyWith(
+                    style: mathMonoBoldStyle.copyWith(
                       color: foreground,
-                      fontSize: 12.4,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 12.2,
                     ),
                   ),
                   if (subtitle != null && subtitle!.isNotEmpty)
                     Text(
                       subtitle!,
                       style: TextStyle(
-                        color: foreground.withValues(alpha: 0.92),
+                        color: foreground.withValues(alpha: 0.9),
                         fontSize: 10.8,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                 ],
@@ -159,38 +158,87 @@ class AssumptionPickerDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SimpleDialog(
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-      children: [
-        for (final item in choices)
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop(item.value),
-            child: Row(
+    return AlertDialog(
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      content: SizedBox(
+        width: 420,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 360),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  item.label,
-                  style: mathMonoStyle.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                    color: item.accentColor ?? ScratchPalette.inkDark,
-                  ),
-                ),
-                if (item.detail.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      item.detail,
-                      overflow: TextOverflow.ellipsis,
-                      style: mathMonoStyle.copyWith(
-                        fontSize: 12.5,
-                        color: ScratchPalette.inkMuted,
+                for (final item in choices)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => Navigator.of(context).pop(item.value),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          if (item.detail.isEmpty)
+                            Expanded(
+                              child: Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mathMonoBoldStyle.copyWith(
+                                  fontSize: 13,
+                                  color: item.accentColor ??
+                                      ScratchPalette.inkDark,
+                                ),
+                              ),
+                            )
+                          else ...[
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 150),
+                                child: Text(
+                                  item.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: mathMonoBoldStyle.copyWith(
+                                    fontSize: 13,
+                                    color: item.accentColor ??
+                                        ScratchPalette.inkDark,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                item.detail,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mathMonoStyle.copyWith(
+                                  fontSize: 12.2,
+                                  color: ScratchPalette.inkMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
-                ],
               ],
             ),
           ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
       ],
     );
   }
@@ -201,7 +249,7 @@ class AssumptionPickerDialog extends StatelessWidget {
 Future<void> copyToClipboardWithFallback(
   BuildContext context,
   String text, {
-  String successMessage = 'Copied to clipboard!',
+  String successMessage = 'Copied to clipboard.',
 }) async {
   try {
     await Clipboard.setData(ClipboardData(text: text));

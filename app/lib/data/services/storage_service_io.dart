@@ -5,18 +5,26 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/app_config.dart';
 import 'storage_service.dart';
 
 class IoStorageService implements StorageService {
-  IoStorageService({@visibleForTesting Directory? directoryOverride})
-      : _directoryOverride = directoryOverride;
+  IoStorageService({
+    @visibleForTesting Directory? directoryOverride,
+    StorageErrorCallback? onSaveError,
+  })  : _directoryOverride = directoryOverride,
+        _onSaveError = onSaveError;
 
   static const MethodChannel _androidChannel =
       MethodChannel('dev.proofscratch/storage');
 
   final Directory? _directoryOverride;
+  final StorageErrorCallback? _onSaveError;
   String? _cachedAndroidDir;
+  String? _lastSaveError;
   int _tmpSeq = 0;
+
+  String? get lastSaveError => _lastSaveError;
 
   Future<String?> _resolveAndroidFilesDir() async {
     if (_cachedAndroidDir != null) return _cachedAndroidDir;
@@ -82,11 +90,7 @@ class IoStorageService implements StorageService {
       }
       final raw = await file.readAsString();
       if (raw.trim().isEmpty) {
-        await _backupCorruptFile(file);
-        return const StorageLoadResult(
-          <String, dynamic>{},
-          recoveredFromCorruption: true,
-        );
+        return const StorageLoadResult(<String, dynamic>{});
       }
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
@@ -105,12 +109,8 @@ class IoStorageService implements StorageService {
         recoveredFromCorruption: true,
       );
     } on FileSystemException catch (e) {
-      debugPrint('[ProofScratch Storage] Unreadable state file detected: $e');
-      await _backupCorruptFile(file);
-      return const StorageLoadResult(
-        <String, dynamic>{},
-        recoveredFromCorruption: true,
-      );
+      debugPrint('[ProofScratch Storage] Transient read error: $e');
+      return const StorageLoadResult(<String, dynamic>{});
     } catch (e) {
       debugPrint('[ProofScratch Storage] Failed to read state: $e');
       return const StorageLoadResult(<String, dynamic>{});
@@ -130,7 +130,6 @@ class IoStorageService implements StorageService {
         try {
           await tmpFile.rename(file.path);
         } on FileSystemException {
-          // Fallback if target is briefly locked on Windows
           await tmpFile.copy(file.path);
         }
       } finally {
@@ -138,10 +137,17 @@ class IoStorageService implements StorageService {
           await tmpFile.delete();
         }
       }
+      _lastSaveError = null;
     } catch (e) {
-      debugPrint('[ProofScratch Storage] Failed to persist state: $e');
+      final msg = 'Could not save progress locally: ${formatUserError(e)}';
+      _lastSaveError = msg;
+      debugPrint('[ProofScratch Storage] $msg');
+      _onSaveError?.call(msg);
     }
   }
 }
 
-StorageService createPlatformStorageService() => IoStorageService();
+StorageService createPlatformStorageService({
+  StorageErrorCallback? onSaveError,
+}) =>
+    IoStorageService(onSaveError: onSaveError);

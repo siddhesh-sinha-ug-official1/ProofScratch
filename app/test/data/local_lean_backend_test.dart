@@ -48,6 +48,19 @@ Future<void> main(List<String> args) async {
     final cmd = msg['cmd'];
 
     if (cmd == 'ping') {
+      if (mode == 'unsolicited_null_id') {
+        stdout.writeln(jsonEncode({'type': 'debug', 'note': 'unsolicited'}));
+        await stdout.flush();
+      }
+      if (mode == 'empty_id_error') {
+        stdout.writeln(jsonEncode({
+          'id': '',
+          'ok': false,
+          'error': 'Request exceeds 64 KiB limit',
+        }));
+        await stdout.flush();
+        continue;
+      }
       stdout.writeln(jsonEncode({'id': id, 'ok': true, 'leanVersion': '4.33.1'}));
       await stdout.flush();
       continue;
@@ -60,6 +73,15 @@ Future<void> main(List<String> args) async {
     }
 
     if (cmd == 'eval') {
+      if (mode == 'empty_id_error') {
+        stdout.writeln(jsonEncode({
+          'id': '',
+          'ok': false,
+          'error': 'Invalid UTF-8 bytes in NDJSON request',
+        }));
+        await stdout.flush();
+        continue;
+      }
       if (mode == 'huge_line') {
         // Emit > 2 MiB single stdout line without newline to trigger cap
         stdout.write('{"id":"$id","pad":"');
@@ -266,28 +288,174 @@ void main() {
       expect(res.ok, isFalse);
     });
 
-    test('triggers circuit breaker after 5 consecutive worker startup failures',
+    test(
+        'triggers circuit breaker after 5 consecutive failures, captures stderr, and recovers via reset or cooldown',
         () async {
       final crashing = LocalLeanBackend(
         _dummyConfig(),
         executableOverride: dartExe,
         argumentsOverride: [scriptPath, 'crash_immediately'],
+        circuitResetCooldown: const Duration(milliseconds: 60),
       );
       addTearDown(crashing.dispose);
 
       for (var i = 0; i < 5; i++) {
         final h = await crashing.checkHealth();
         expect(h.ok, isFalse);
+        expect(h.detail, contains('simulated startup crash'));
       }
-      expect(crashing.consecutiveFailures, greaterThanOrEqualTo(5));
+      expect(crashing.consecutiveFailures, 5);
+      expect(crashing.isCircuitOpen, isTrue);
 
       final sixth = await crashing.checkHealth();
       expect(sixth.ok, isFalse);
       expect(sixth.detail, contains('crashed 5 times'));
+
+      // Explicit reset clears the breaker immediately
+      crashing.resetCircuitBreaker();
+      expect(crashing.isCircuitOpen, isFalse);
+      expect(crashing.consecutiveFailures, 0);
+
+      // Re-trip breaker and verify half-open probe after cooldown
+      for (var i = 0; i < 5; i++) {
+        await crashing.checkHealth();
+      }
+      expect(crashing.isCircuitOpen, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final probe = await crashing.checkHealth();
+      expect(probe.ok, isFalse);
+      // Cooldown allowed a real spawn attempt rather than returning open-breaker error
+      expect(probe.detail, contains('simulated startup crash'));
     });
 
     test(
-        'detects bundled lean/sysroot and configures process env without elanHome',
+        'handles Main.lean empty-id framing errors immediately and ignores unsolicited null-id JSON',
+        () async {
+      final framingErrBackend = LocalLeanBackend(
+        _dummyConfig(),
+        executableOverride: dartExe,
+        argumentsOverride: [scriptPath, 'empty_id_error'],
+        evalTimeout: const Duration(seconds: 5),
+      );
+      addTearDown(framingErrBackend.dispose);
+
+      final sw = Stopwatch()..start();
+      await expectLater(
+        framingErrBackend.evalTree(
+          packId: 'nng4',
+          worldId: 'tutorial',
+          levelId: 1,
+          steps: const [StepNode(uid: 's_1', kind: 'rfl')],
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => e.toString(),
+            'message',
+            contains('Invalid UTF-8'),
+          ),
+        ),
+      );
+      sw.stop();
+      expect(sw.elapsedMilliseconds, lessThan(2500));
+
+      final unsolicitedBackend = LocalLeanBackend(
+        _dummyConfig(),
+        executableOverride: dartExe,
+        argumentsOverride: [scriptPath, 'unsolicited_null_id'],
+      );
+      addTearDown(unsolicitedBackend.dispose);
+
+      final health = await unsolicitedBackend.checkHealth();
+      expect(health.ok, isTrue);
+      expect(health.leanVersion, '4.33.1');
+    });
+
+    test('serializes rapid stdin writes without StreamSink StateError',
+        () async {
+      final backend = LocalLeanBackend(
+        _dummyConfig(),
+        executableOverride: dartExe,
+        argumentsOverride: [scriptPath, 'normal'],
+      );
+      addTearDown(backend.dispose);
+
+      expect((await backend.checkHealth()).ok, isTrue);
+      final results = await Future.wait([
+        for (var i = 0; i < 20; i++) backend.checkHealth(),
+      ]);
+      expect(results.every((h) => h.ok), isTrue);
+    });
+
+    test('fails queued completers cleanly when timeout opens circuit breaker',
+        () async {
+      final backend = LocalLeanBackend(
+        _dummyConfig(),
+        executableOverride: dartExe,
+        argumentsOverride: [scriptPath, 'timeout_eval'],
+        evalTimeout: const Duration(milliseconds: 120),
+      );
+      addTearDown(backend.dispose);
+
+      // Burn 4 timeouts first so the 5th opens the circuit breaker
+      for (var i = 0; i < 4; i++) {
+        await expectLater(
+          backend.evalTree(
+            packId: 'nng4',
+            worldId: 'tutorial',
+            levelId: 1,
+            steps: const [StepNode(uid: 's_1', kind: 'rfl')],
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+      }
+      expect(backend.consecutiveFailures, 4);
+
+      // 5th eval starts & times out while a queued packs request sits in _queue
+      final fifthEval = backend.evalTree(
+        packId: 'nng4',
+        worldId: 'tutorial',
+        levelId: 1,
+        steps: const [StepNode(uid: 's_1', kind: 'rfl')],
+      );
+      final queuedPacks = backend.fetchPacks();
+
+      final fifthExpect =
+          expectLater(fifthEval, throwsA(isA<TimeoutException>()));
+      final queuedExpect = expectLater(
+        queuedPacks.timeout(const Duration(seconds: 2)),
+        throwsA(isA<Exception>()),
+      );
+      await Future.wait([fifthExpect, queuedExpect]);
+      expect(backend.isCircuitOpen, isTrue);
+    });
+
+    test(
+        'toolchain sorting satisfies strict weak ordering and explicit overrides do not fall back',
+        () async {
+      final sorted = sortToolchainsForTesting(
+        const [
+          'leanprover--lean4---v4.33.1-rc1',
+          'custom--lean4---v4.33.1',
+          'leanprover--lean4---v4.33.1',
+          'leanprover--lean4---v4.30.0',
+          'leanprover--lean4---v4.33.1-alt',
+        ],
+        'leanprover--lean4---v4.33.1',
+      );
+      expect(sorted.first, 'leanprover--lean4---v4.33.1');
+      expect(sorted.last, 'leanprover--lean4---v4.30.0');
+
+      final missingDir = p.join(tempDir.path, 'does_not_exist_anywhere');
+      final det = await detectLocalLeanEnvImpl(
+        overrideElanHome: missingDir,
+        overrideProjectDir: missingDir,
+      );
+      expect(det.detectedElanHomes, isEmpty);
+      expect(det.detectedProjectDir, isEmpty);
+    });
+
+    test(
+        'detects bundled lean/sysroot and configures process env without elanHome or duplicate PATH',
         () async {
       final bundleRoot =
           await Directory.systemTemp.createTemp('ps_bundled_sysroot_');
@@ -322,7 +490,8 @@ void main() {
       expect(detected.supportsLocal, isTrue);
       expect(detected.hasBundledSysroot, isTrue);
       expect(detected.engineBuilt, isTrue);
-      expect(detected.summary, contains('Standalone bundled Lean 4 engine'));
+      expect(detected.detectedElanHomes, isEmpty);
+      expect(detected.summary, 'Bundled Lean 4 engine ready.');
 
       final env = buildLeanProcessEnvForTesting(
         LeanSetupConfig(
@@ -339,7 +508,11 @@ void main() {
         contains(p.canonicalize(sysrootLibLean.path)),
       );
       if (Platform.isWindows) {
-        expect(env['PATH'], contains(p.canonicalize(sysrootBin.path)));
+        final pathEntries =
+            env.entries.where((e) => e.key.toLowerCase() == 'path').toList();
+        expect(pathEntries.length, 1);
+        expect(pathEntries.single.value,
+            contains(p.canonicalize(sysrootBin.path)));
       } else if (Platform.isLinux) {
         expect(
           env['LD_LIBRARY_PATH'],

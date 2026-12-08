@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proofscratch_app/domain/models/game_models.dart';
 import 'package:proofscratch_app/domain/models/step_node.dart';
+import 'package:proofscratch_app/domain/services/branch_arity_sync.dart';
 import 'package:proofscratch_app/ui/core/theme.dart';
 
 void main() {
@@ -142,7 +144,10 @@ void main() {
       expect(() => SafeTerm.parse(tooManyNodes), throwsFormatException);
     });
 
-    test('isSafeUserBinder matches Lean reserved keywords & naming rules', () {
+    test(
+        'isSafeUserBinder, SafeTerm.parse & fromJson enforce all Lean keywords and safe idents',
+        () {
+      expect(SafeTerm.reservedKeywords.length, 58);
       expect(SafeTerm.isSafeUserBinder('x'), isTrue);
       expect(SafeTerm.isSafeUserBinder('ε'), isTrue);
       expect(SafeTerm.isSafeUserBinder("h1'"), isTrue);
@@ -161,10 +166,92 @@ void main() {
         'opaque',
         'by',
         'theorem',
+        'forall',
+        'exists',
+        'class',
+        'instance',
+        'structure',
+        'inductive',
+        'section',
+        'end',
+        'namespace',
+        'open',
+        'import',
+        'calc',
+        'syntax',
+        'macro',
+        'set_option',
+        'at',
+        'using',
+        'mut',
+        'return',
+        'for',
+        'while',
+        'repeat',
+        'try',
+        'catch',
+        'finally',
+        'variable',
+        'universe',
+        'abbrev',
+        'example',
+        'Type',
+        'Prop',
+        'Sort',
+        'true',
+        'false',
+        '\u037E', // Greek question mark (outside Ast.lean isGreekLetter)
+        '\u03E2', // Coptic letter (outside Ast.lean isGreekLetter)
         'a' * 65,
       ]) {
         expect(SafeTerm.isSafeUserBinder(bad), isFalse, reason: bad);
       }
+
+      // SafeTerm.parse rejects reserved keywords as atoms or heads
+      for (final kw in const [
+        'sorry',
+        'admit',
+        'rfl',
+        'forall',
+        'exists',
+        'by',
+        'let',
+        'fun',
+        'Type',
+        'Prop',
+        'sorry a',
+        'f sorry',
+      ]) {
+        expect(() => SafeTerm.parse(kw), throwsFormatException, reason: kw);
+      }
+
+      // SafeTerm.fromJson validates identifiers, numbers, and heads
+      expect(SafeTerm.fromJson('x'), const SafeAtom('x'));
+      expect(SafeTerm.fromJson('42'), const SafeAtom('42'));
+      expect(SafeTerm.fromJson('51'), isNull);
+      expect(SafeTerm.fromJson('sorry'), isNull);
+      expect(SafeTerm.fromJson('forall'), isNull);
+      expect(SafeTerm.fromJson('bad ident!'), isNull);
+      expect(SafeTerm.fromJson({'atom': 'admit'}), isNull);
+      expect(
+          SafeTerm.fromJson({
+            'head': 'sorry',
+            'args': ['a']
+          }),
+          isNull);
+      expect(
+          SafeTerm.fromJson({
+            'head': 'a b',
+            'args': ['a']
+          }),
+          isNull);
+      expect(
+        SafeTerm.fromJson({
+          'op': '+',
+          'args': ['a', 'b']
+        }),
+        const SafeApp('+', [SafeAtom('a'), SafeAtom('b')]),
+      );
     });
 
     test('parseArgList preserves parenthesized multi-argument expressions', () {
@@ -248,11 +335,25 @@ void main() {
   });
 
   group('TreeOps mutations, deterministic UIDs & index-safe rewriting', () {
-    test('generates deterministic sequential UIDs', () {
+    test('generates deterministic sequential UIDs and seeds past loaded nodes',
+        () {
       TreeOps.resetUidCounterForTesting();
       expect(TreeOps.nextUid(), 's_1');
       expect(TreeOps.nextUid(), 's_2');
       expect(TreeOps.nextUid(), 's_3');
+
+      TreeOps.seedUidFromNodes(const [
+        StepNode(
+          uid: 's_10',
+          kind: 'induction',
+          target: 'n',
+          branches: [
+            [StepNode(uid: 's_25', kind: 'rfl')],
+            [StepNode(uid: 'custom_id', kind: 'symm')],
+          ],
+        ),
+      ]);
+      expect(TreeOps.nextUid(), 's_26');
     });
 
     test('insertStepAt, moveStep, and JSON round-trip work cleanly', () {
@@ -314,6 +415,122 @@ void main() {
         movedTo: 0,
       );
       expect(afterMove, {'1.b0', '0.b1'});
+    });
+  });
+
+  group('BranchAritySync non-destructive branch reconciliation', () {
+    EvalResponse makeEval({
+      required Map<String, StepSnap> snaps,
+      List<TreeError> errors = const [],
+    }) =>
+        EvalResponse(
+          ok: true,
+          packId: 'nng4',
+          worldId: 'tutorial',
+          levelId: 1,
+          initial: StateSnapshot.empty,
+          branches: const {},
+          stepSnapshots: snaps,
+          goals: const [],
+          errors: errors,
+          sorryCount: 0,
+          kernelVerified: false,
+          leanSolved: false,
+          solved: false,
+          masteryNudge: null,
+          leanTheoremHeader: '',
+          leanProofLines: const [],
+        );
+
+    test(
+        'preserves non-empty nested branches on transient errors and arity shrink',
+        () {
+      const populatedCases = StepNode(
+        uid: 's_1',
+        kind: 'cases',
+        target: 'h',
+        branches: [
+          [StepNode(uid: 's_2', kind: 'rfl')],
+          [StepNode(uid: 's_3', kind: 'symm')],
+        ],
+      );
+
+      // 1. Transient error returning empty childBranchKeys must NOT wipe branches
+      final afterEmpty = BranchAritySync.sync(
+        const [populatedCases],
+        makeEval(
+          snaps: const {
+            '0': StepSnap(
+              stepKey: '0',
+              stepIndex: 0,
+              leanLine: 'cases h',
+              childBranchKeys: [],
+              state: StateSnapshot.empty,
+            ),
+          },
+        ),
+      );
+      expect(afterEmpty.first.branches.length, 2);
+      expect(afterEmpty.first.branches[0].single.uid, 's_2');
+      expect(afterEmpty.first.branches[1].single.uid, 's_3');
+
+      // 2. Temporary arity shrink from 2 -> 1 must NOT drop non-empty branch 1
+      final afterShrink = BranchAritySync.sync(
+        const [populatedCases],
+        makeEval(
+          snaps: const {
+            '0': StepSnap(
+              stepKey: '0',
+              stepIndex: 0,
+              leanLine: 'cases h',
+              childBranchKeys: ['0.b0'],
+              state: StateSnapshot.empty,
+            ),
+          },
+        ),
+      );
+      expect(afterShrink.first.branches.length, 2);
+      expect(afterShrink.first.branches[1].single.uid, 's_3');
+
+      // 3. All-empty placeholder branches on flat cases still collapse cleanly
+      const emptyCases = StepNode(
+        uid: 's_4',
+        kind: 'cases',
+        target: 'h',
+        branches: [<StepNode>[], <StepNode>[]],
+      );
+      final afterFlat = BranchAritySync.sync(
+        const [emptyCases],
+        makeEval(
+          snaps: const {
+            '0': StepSnap(
+              stepKey: '0',
+              stepIndex: 0,
+              leanLine: 'have ⟨c, hc⟩ := h',
+              childBranchKeys: [],
+              state: StateSnapshot.empty,
+            ),
+          },
+        ),
+      );
+      expect(afterFlat.first.branches, isEmpty);
+
+      // 4. Pads missing branches when arity grows
+      final afterGrow = BranchAritySync.sync(
+        const [StepNode(uid: 's_5', kind: 'cases', target: 'h')],
+        makeEval(
+          snaps: const {
+            '0': StepSnap(
+              stepKey: '0',
+              stepIndex: 0,
+              leanLine: 'cases h',
+              childBranchKeys: ['0.b0', '0.b1'],
+              state: StateSnapshot.empty,
+            ),
+          },
+        ),
+      );
+      expect(afterGrow.first.branches.length, 2);
     });
   });
 }

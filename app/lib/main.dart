@@ -40,7 +40,7 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
       unawaited(_vm.initialize());
       _lifecycleListener = AppLifecycleListener(
         onExitRequested: () async {
-          await _vm.disposeAsync();
+          await _vm.shutdownBackends();
           return AppExitResponse.exit;
         },
       );
@@ -68,7 +68,7 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '$kAppName — Lean 4 Block Prover',
+      title: kAppName,
       debugShowCheckedModeBanner: false,
       theme: buildProofScratchTheme(),
       home: Builder(
@@ -76,113 +76,137 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
           final isNarrow = MediaQuery.sizeOf(context).width < 520;
           return Scaffold(
             appBar: AppBar(
+              toolbarHeight: 54,
               titleSpacing: 14,
               title: ValueListenableBuilder<AppChromeState>(
                 valueListenable: _vm.chromeListenable,
-                builder: (context, chrome, _) => InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: chrome.hasPacks ? _vm.openHub : null,
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.extension_rounded, size: 22),
-                      SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          kAppName,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.3,
-                          ),
+                builder: (context, chrome, _) => Tooltip(
+                  message: chrome.hasPacks ? 'Return to All Games' : kAppName,
+                  child: Semantics(
+                    button: chrome.hasPacks,
+                    label: '$kAppName, return to All Games',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: chrome.hasPacks ? _vm.openHub : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.extension_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 9),
+                            const Flexible(
+                              child: Text(
+                                kAppName,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
               actions: [
-                // Live Lean Engine Badge (scoped to chromeListenable — skips block-edit rebuilds)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
+                // Live Lean connection pill (scoped to chromeListenable)
+                Center(
                   child: ValueListenableBuilder<AppChromeState>(
                     valueListenable: _vm.chromeListenable,
-                    builder: (context, chrome, _) => Semantics(
-                      button: true,
-                      label: 'Lean 4 connection status: ${chrome.badgeLabel}',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: _vm.openSetup,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: ScratchPalette.darkPillScrim,
+                    builder: (context, chrome, _) => Tooltip(
+                      message: 'Lean 4 Connection Setup',
+                      child: Semantics(
+                        button: true,
+                        label: 'Lean 4 connection status: ${chrome.badgeLabel}',
+                        child: Material(
+                          color: ScratchPalette.darkPillScrim,
+                          borderRadius: BorderRadius.circular(999),
+                          child: InkWell(
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.35),
+                            onTap: _vm.openSetup,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.32),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: chrome.healthOk
+                                          ? const Color(0xFF4ADE80)
+                                          : const Color(0xFFFBBF24),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    isNarrow
+                                        ? (chrome.healthOk ? 'Lean 4' : 'Setup')
+                                        : chrome.badgeLabel,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: chrome.healthOk
-                                      ? const Color(0xFF4ADE80)
-                                      : const Color(0xFFFBBF24),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                isNarrow
-                                    ? (chrome.healthOk ? 'Lean 4' : 'Setup')
-                                    : chrome.badgeLabel,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-                if (!isNarrow) ...[
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Notation & Shortcuts Guide',
-                    icon: const Icon(Icons.help_outline_rounded),
-                    onPressed: () => unawaited(showQuickHelpDialog(context)),
-                  ),
-                  IconButton(
-                    tooltip: 'Report Bug',
-                    icon: const Icon(Icons.bug_report_outlined),
-                    onPressed: () =>
-                        unawaited(showBugReportDialog(context, _vm)),
-                  ),
-                  IconButton(
-                    tooltip: 'Credits & License',
-                    icon: const Icon(Icons.info_outline_rounded),
-                    onPressed: () => _openCredits(context),
-                  ),
-                ],
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Guide',
+                  icon: const Icon(Icons.help_outline_rounded, size: 21),
+                  onPressed: () => unawaited(showQuickHelpDialog(context)),
+                ),
                 PopupMenuButton<String>(
                   tooltip: 'More',
+                  icon: const Icon(Icons.more_vert_rounded, size: 21),
                   onSelected: (val) {
                     switch (val) {
                       case 'setup':
                         _vm.openSetup();
-                      case 'help':
-                        unawaited(showQuickHelpDialog(context));
+                      case 'updates':
+                        unawaited(showUpdateDialog(context));
                       case 'bug':
                         unawaited(showBugReportDialog(context, _vm));
                       case 'credits':
@@ -191,32 +215,31 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
                         unawaited(showResetProgressDialog(context, _vm));
                     }
                   },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
                       value: 'setup',
-                      child: Text('Lean 4 Connection Setup'),
+                      child: Text('Connection Setup'),
                     ),
-                    if (isNarrow) ...const [
-                      PopupMenuItem(
-                        value: 'help',
-                        child: Text('Notation & Shortcuts Guide'),
-                      ),
-                      PopupMenuItem(
-                        value: 'bug',
-                        child: Text('Report a Bug'),
-                      ),
-                      PopupMenuItem(
-                        value: 'credits',
-                        child: Text('Credits & License'),
-                      ),
-                    ],
-                    const PopupMenuItem(
+                    PopupMenuItem(
+                      value: 'updates',
+                      child: Text('Check for Updates'),
+                    ),
+                    PopupMenuItem(
+                      value: 'bug',
+                      child: Text('Report a Bug'),
+                    ),
+                    PopupMenuItem(
+                      value: 'credits',
+                      child: Text('Credits & License'),
+                    ),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
                       value: 'reset',
                       child: Text('Reset Solved Progress'),
                     ),
                   ],
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 6),
               ],
             ),
             body: Column(
@@ -235,7 +258,7 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
                         warning,
                         style: const TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: ScratchPalette.warnInk,
                         ),
                       ),
@@ -259,9 +282,9 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
                               CircularProgressIndicator(),
                               SizedBox(height: 14),
                               Text(
-                                'Starting Lean 4 kernel...',
+                                'Starting Lean 4...',
                                 style: TextStyle(
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                   color: ScratchPalette.inkMuted,
                                 ),
                               ),

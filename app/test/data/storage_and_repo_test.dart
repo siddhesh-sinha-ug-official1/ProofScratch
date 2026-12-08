@@ -1,13 +1,30 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:proofscratch_app/data/repositories/proof_repository.dart';
 import 'package:proofscratch_app/data/services/proof_backend.dart';
+import 'package:proofscratch_app/data/services/storage_service.dart';
 import 'package:proofscratch_app/data/services/storage_service_io.dart';
 import 'package:proofscratch_app/domain/models/backend_config.dart';
 import 'package:proofscratch_app/domain/models/game_models.dart';
 import 'package:proofscratch_app/domain/models/step_node.dart';
+
+class _CountingStorage implements StorageService {
+  Map<String, dynamic> data = <String, dynamic>{};
+  int saveCalls = 0;
+
+  @override
+  Future<StorageLoadResult> loadState() async =>
+      StorageLoadResult(Map<String, dynamic>.from(data));
+
+  @override
+  Future<void> saveState(Map<String, dynamic> state) async {
+    saveCalls++;
+    data = Map<String, dynamic>.from(state);
+  }
+}
 
 class _NoopBackend implements ProofBackend {
   @override
@@ -81,6 +98,56 @@ void main() {
         isTrue,
       );
       expect(stateFile.existsSync(), isFalse);
+    });
+
+    test('treats empty state.json as clean empty without corrupt backup',
+        () async {
+      final tempDir = await Directory.systemTemp.createTemp('ps_empty_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+      });
+
+      final stateFile = File(p.join(tempDir.path, 'state.json'));
+      await stateFile.writeAsString('   \n  ');
+
+      final storage = IoStorageService(directoryOverride: tempDir);
+      final loaded = await storage.loadState();
+
+      expect(loaded.recoveredFromCorruption, isFalse);
+      expect(loaded.data, isEmpty);
+      expect(stateFile.existsSync(), isTrue);
+      final names = tempDir.listSync().map((e) => p.basename(e.path)).toList();
+      expect(names, const ['state.json']);
+    });
+
+    test(
+        'does NOT rename state.json on FileSystemException and surfaces save errors via callback',
+        () async {
+      final tempDir = await Directory.systemTemp.createTemp('ps_fserr_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+      });
+
+      // Create a directory named state.json so readAsString throws FileSystemException
+      final dirAsFile = Directory(p.join(tempDir.path, 'state.json'));
+      await dirAsFile.create();
+
+      String? capturedSaveError;
+      final storage = IoStorageService(
+        directoryOverride: tempDir,
+        onSaveError: (msg) => capturedSaveError = msg,
+      );
+      final loaded = await storage.loadState();
+      expect(loaded.recoveredFromCorruption, isFalse);
+      expect(loaded.data, isEmpty);
+      expect(dirAsFile.existsSync(), isTrue);
+      final names = tempDir.listSync().map((e) => p.basename(e.path)).toList();
+      expect(names.any((n) => n.contains('.corrupt.')), isFalse);
+
+      // Attempting to save over a directory triggers non-throwing save warning
+      await storage.saveState({'sandboxMode': true});
+      expect(capturedSaveError, isNotNull);
+      expect(storage.lastSaveError, equals(capturedSaveError));
     });
   });
 
@@ -189,6 +256,75 @@ void main() {
       expect(health.ok, isFalse);
       expect(health.leanVersion, 'error');
       await repo.dispose();
+    });
+
+    test(
+        'initialize seeds TreeOps UID counter past persisted proofs and updateConfig rolls back on invalid URL',
+        () async {
+      TreeOps.resetUidCounterForTesting();
+      final storage = _CountingStorage()
+        ..data = <String, dynamic>{
+          'proofs': <String, dynamic>{
+            'nng4/tutorial/1': [
+              {
+                'uid': 's_12',
+                'kind': 'induction',
+                'target': 'n',
+                'branches': [
+                  [
+                    {'uid': 's_47', 'kind': 'rfl'},
+                  ],
+                  <dynamic>[],
+                ],
+              },
+            ],
+          },
+          'config': <String, dynamic>{
+            'mode': 'remote',
+            'remoteUrl': 'http://127.0.0.1:4317',
+          },
+        };
+
+      final repo = ProofRepository(
+        storage: storage,
+        envDetector: ({overrideElanHome, overrideProjectDir}) async =>
+            const DetectedLeanEnv(
+          supportsLocal: false,
+          detectedElanHomes: [],
+          detectedToolchains: [],
+          detectedProjectDir: '',
+          engineBuilt: false,
+          summary: 'test',
+        ),
+      );
+      addTearDown(repo.dispose);
+
+      await repo.initialize();
+      expect(TreeOps.nextUid(), 's_48');
+
+      final originalConfig = repo.config!;
+      expect(originalConfig.remoteUrl, 'http://127.0.0.1:4317');
+
+      // Invalid URL must throw BEFORE mutating config or destroying working backend
+      await expectLater(
+        repo.updateConfig(
+          originalConfig.copyWith(remoteUrl: 'javascript:80'),
+        ),
+        throwsFormatException,
+      );
+      expect(repo.config!.remoteUrl, 'http://127.0.0.1:4317');
+
+      // saveProofAndMarkSolved writes both proof & solved key in ONE persist call
+      final savesBefore = storage.saveCalls;
+      await repo.saveProofAndMarkSolved(
+        'nng4/tutorial/2',
+        const [StepNode(uid: 's_49', kind: 'rfl')],
+        solved: true,
+      );
+      expect(storage.saveCalls, savesBefore + 1);
+      expect(repo.solvedKeys, contains('nng4/tutorial/2'));
+      expect(repo.getSavedProof('nng4/tutorial/2').length, 1);
+      expect(jsonEncode(storage.data), contains('nng4/tutorial/2'));
     });
   });
 }

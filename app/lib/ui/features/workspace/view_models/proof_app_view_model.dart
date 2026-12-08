@@ -26,17 +26,21 @@ class ProofAppViewModel extends ChangeNotifier {
     ProofRepository? repository,
     Duration remoteEvalDebounce = const Duration(milliseconds: 60),
   })  : _repo = repository ?? ProofRepository(),
-        _remoteEvalDebounce = remoteEvalDebounce;
+        _remoteEvalDebounce = remoteEvalDebounce {
+    _repo.onStorageError = _handleStorageSaveWarning;
+  }
 
   final ProofRepository _repo;
   final Duration _remoteEvalDebounce;
   final ProofHistory _history = ProofHistory(maxEntries: 50);
 
   bool _disposed = false;
+  bool _backendsShutDown = false;
   bool _notifiersDisposed = false;
   int _connectNonce = 0;
   int _evalNonce = 0;
   Timer? _remoteDebounceTimer;
+  Completer<void>? _remoteDebounceCompleter;
 
   final ValueNotifier<AppScreen> _screenNotifier =
       ValueNotifier<AppScreen>(AppScreen.loading);
@@ -97,7 +101,7 @@ class ProofAppViewModel extends ChangeNotifier {
 
   String _activePackId = 'nng4';
   String _activeWorldId = 'tutorial';
-  int _activeLevelId = 1;
+  int? _activeLevelId;
 
   List<StepNode> _steps = const [];
   List<StepNode> get steps => _steps;
@@ -148,6 +152,12 @@ class ProofAppViewModel extends ChangeNotifier {
 
   int get totalBlockCount => TreeOps.countNodes(_steps);
 
+  void _handleStorageSaveWarning(String message) {
+    if (_disposed || _backendsShutDown) return;
+    _storageCorruptionWarning = message;
+    _safeNotify();
+  }
+
   void dismissStorageWarning() {
     if (_storageCorruptionWarning == null) return;
     _storageCorruptionWarning = null;
@@ -157,14 +167,67 @@ class ProofAppViewModel extends ChangeNotifier {
   bool isSolvedBranchExpanded(String branchKey) =>
       _expandedSolvedBranches.contains(branchKey);
 
-  void toggleSolvedBranchExpanded(String branchKey) {
-    if (_expandedSolvedBranches.contains(branchKey)) {
-      _expandedSolvedBranches.remove(branchKey);
-    } else {
-      _expandedSolvedBranches.add(branchKey);
+  void collapseSolvedBranch(String branchKey) {
+    _expandedSolvedBranches.remove(branchKey);
+    final isTargetOrDescendant = _focusedBranchKey == branchKey ||
+        _focusedBranchKey.startsWith('$branchKey.');
+    if (isTargetOrDescendant) {
+      String nextFocus = '';
+      final eval = _evalState;
+      if (eval != null) {
+        final dotB = branchKey.lastIndexOf('.b');
+        final siblingPrefix =
+            dotB >= 0 ? '${branchKey.substring(0, dotB)}.b' : '';
+        String? openSibling;
+        if (siblingPrefix.isNotEmpty) {
+          for (final b in eval.branches.values) {
+            if (b.branchKey != branchKey &&
+                !b.branchKey.startsWith('$branchKey.') &&
+                b.branchKey.startsWith(siblingPrefix) &&
+                !b.solved) {
+              openSibling = b.branchKey;
+              break;
+            }
+          }
+        }
+        if (openSibling != null) {
+          nextFocus = openSibling;
+        } else {
+          for (final b in eval.branches.values) {
+            if (b.branchKey.isNotEmpty &&
+                b.branchKey != branchKey &&
+                !b.branchKey.startsWith('$branchKey.') &&
+                !b.solved) {
+              nextFocus = b.branchKey;
+              break;
+            }
+          }
+        }
+      }
+      _focusedBranchKey = nextFocus;
+      if (_focusedStepKey != null &&
+          (_focusedStepKey!.startsWith('$branchKey.') ||
+              _focusedStepKey == branchKey)) {
+        _focusedStepKey = null;
+      }
+      _rewriteTarget = '';
     }
     _safeNotify();
   }
+
+  void toggleSolvedBranch(String branchKey) {
+    final isCurrentlyExpanded = _focusedBranchKey == branchKey ||
+        _expandedSolvedBranches.contains(branchKey);
+    if (isCurrentlyExpanded) {
+      collapseSolvedBranch(branchKey);
+    } else {
+      _expandedSolvedBranches.add(branchKey);
+      _safeNotify();
+    }
+  }
+
+  void toggleSolvedBranchExpanded(String branchKey) =>
+      toggleSolvedBranch(branchKey);
 
   GamePack? get activePack {
     if (packs.isEmpty) return null;
@@ -185,11 +248,64 @@ class ProofAppViewModel extends ChangeNotifier {
 
   LevelMeta? get activeLevel {
     final world = activeWorld;
-    if (world == null || world.levels.isEmpty) return null;
+    final id = _activeLevelId;
+    if (world == null || world.levels.isEmpty || id == null) return null;
     for (final lv in world.levels) {
-      if (lv.id == _activeLevelId) return lv;
+      if (lv.id == id) return lv;
     }
     return world.levels.first;
+  }
+
+  bool get isLastLevelInWorld {
+    final world = activeWorld;
+    final lv = activeLevel;
+    if (world == null || lv == null || world.levels.isEmpty) return false;
+    final idx = world.levels.indexWhere((x) => x.id == lv.id);
+    return idx >= 0 && idx == world.levels.length - 1;
+  }
+
+  String? previousLevelLabel(WorldMeta world, int levelId) {
+    final prev = CampaignProgress.previousLevel(world, levelId);
+    if (prev == null) return null;
+    return prev.slug.isNotEmpty ? prev.slug : 'L${prev.id}';
+  }
+
+  /// Returns the snapshot immediately before [stepKey]: the previous step's
+  /// snapshot in the same branch, the branch's entry snapshot for step 0 of a
+  /// child branch, or the level's initial snapshot for root step 0.
+  StepSnap? snapshotBeforeStep(String stepKey) {
+    final parsed = TreeOps.splitStepKey(stepKey);
+    if (parsed == null) return null;
+
+    if (parsed.index > 0) {
+      for (var i = parsed.index - 1; i >= 0; i--) {
+        final prevKey = TreeOps.joinStepKey(parsed.branchKey, i);
+        final snap = _evalState?.stepSnapshots[prevKey];
+        if (snap != null) return snap;
+      }
+    }
+
+    if (parsed.branchKey.isNotEmpty) {
+      final branch = _evalState?.branches[parsed.branchKey];
+      if (branch == null) return null;
+      return StepSnap(
+        stepKey: parsed.branchKey,
+        stepIndex: -1,
+        leanLine: branch.label,
+        childBranchKeys: const [],
+        state: branch.initial,
+      );
+    }
+
+    final initial = _evalState?.initial ?? activeLevel?.initial;
+    if (initial == null) return null;
+    return StepSnap(
+      stepKey: '',
+      stepIndex: -1,
+      leanLine: '',
+      childBranchKeys: const [],
+      state: initial,
+    );
   }
 
   Map<String, RuleMeta> get ruleMap {
@@ -225,14 +341,29 @@ class ProofAppViewModel extends ChangeNotifier {
   String get connectionBadgeLabel {
     if (!_health.ok) return 'Setup Lean 4';
     if (_config.mode == BackendMode.local) {
-      return 'Lean ${_health.leanVersion} (local)';
+      return 'Local Lean ${_health.leanVersion}';
     }
-    final tag = _config.isLocalhostRemote ? 'local server' : 'remote';
-    return 'Lean ${_health.leanVersion} ($tag)';
+    return 'Lean ${_health.leanVersion}';
+  }
+
+  void _cancelRemoteDebounce() {
+    _remoteDebounceTimer?.cancel();
+    _remoteDebounceTimer = null;
+    final pending = _remoteDebounceCompleter;
+    _remoteDebounceCompleter = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+  }
+
+  void _cancelPendingEval() {
+    _cancelRemoteDebounce();
+    _evalNonce++;
+    _isEvaluating = false;
   }
 
   void _safeNotify() {
-    if (_disposed) return;
+    if (_disposed || _backendsShutDown) return;
     _screenNotifier.value = _screen;
     _storageWarningNotifier.value = _storageCorruptionWarning;
     _chromeNotifier.value = (
@@ -249,30 +380,30 @@ class ProofAppViewModel extends ChangeNotifier {
     _safeNotify();
 
     final init = await _repo.initialize();
-    if (_disposed || nonce != _connectNonce) return;
+    if (_disposed || _backendsShutDown || nonce != _connectNonce) return;
     _config = init.config;
     _detectedEnv = init.detected;
     if (_repo.recoveredFromCorruption) {
       _storageCorruptionWarning =
-          'Your previous saved progress file could not be read and was backed up (.bak). Starting fresh cleanly.';
+          'Your previous saved progress file could not be read and was backed up (.bak).';
     }
 
     final h = await _repo.checkHealth();
-    if (_disposed || nonce != _connectNonce) return;
+    if (_disposed || _backendsShutDown || nonce != _connectNonce) return;
     _health = h;
 
     if (h.ok) {
       try {
         _packsResponse = await _repo.loadPacks();
-        if (_disposed || nonce != _connectNonce) return;
+        if (_disposed || _backendsShutDown || nonce != _connectNonce) return;
         _cachedRulePackId = null;
         _screen = AppScreen.hub;
       } catch (e) {
-        if (_disposed || nonce != _connectNonce) return;
+        if (_disposed || _backendsShutDown || nonce != _connectNonce) return;
         _health = BackendHealth(
           ok: false,
           leanVersion: 'error',
-          detail: 'Connected, but loading packs failed: $e',
+          detail: 'Connected, but loading packs failed: ${formatUserError(e)}',
         );
         _screen = AppScreen.setup;
       }
@@ -290,13 +421,14 @@ class ProofAppViewModel extends ChangeNotifier {
       overrideElanHome: overrideElanHome,
       overrideProjectDir: overrideProjectDir,
     );
-    if (_disposed) return;
+    if (_disposed || _backendsShutDown) return;
     _detectedEnv = det;
     _safeNotify();
   }
 
   Future<bool> applyConfigAndConnect(LeanSetupConfig next) async {
     final nonce = ++_connectNonce;
+    _cancelPendingEval();
     _config = next;
     _health = const BackendHealth(
       ok: false,
@@ -308,19 +440,21 @@ class ProofAppViewModel extends ChangeNotifier {
     try {
       await _repo.updateConfig(next);
     } catch (e) {
-      if (_disposed || nonce != _connectNonce) return false;
+      if (_disposed || _backendsShutDown || nonce != _connectNonce) {
+        return false;
+      }
       _health = BackendHealth(
         ok: false,
         leanVersion: 'error',
-        detail: 'Invalid configuration: $e',
+        detail: 'Invalid configuration: ${formatUserError(e)}',
       );
       _safeNotify();
       return false;
     }
-    if (_disposed || nonce != _connectNonce) return false;
+    if (_disposed || _backendsShutDown || nonce != _connectNonce) return false;
 
     final h = await _repo.checkHealth();
-    if (_disposed || nonce != _connectNonce) return false;
+    if (_disposed || _backendsShutDown || nonce != _connectNonce) return false;
     _health = h;
     if (!h.ok) {
       _safeNotify();
@@ -329,17 +463,22 @@ class ProofAppViewModel extends ChangeNotifier {
 
     try {
       _packsResponse = await _repo.loadPacks(forceRefresh: true);
-      if (_disposed || nonce != _connectNonce) return false;
+      if (_disposed || _backendsShutDown || nonce != _connectNonce) {
+        return false;
+      }
       _cachedRulePackId = null;
+      _activeLevelId = null;
       _screen = AppScreen.hub;
       _safeNotify();
       return true;
     } catch (e) {
-      if (_disposed || nonce != _connectNonce) return false;
+      if (_disposed || _backendsShutDown || nonce != _connectNonce) {
+        return false;
+      }
       _health = BackendHealth(
         ok: false,
         leanVersion: 'error',
-        detail: 'Lean responded, but /packs failed: $e',
+        detail: 'Connected, but loading packs failed: ${formatUserError(e)}',
       );
       _safeNotify();
       return false;
@@ -357,45 +496,64 @@ class ProofAppViewModel extends ChangeNotifier {
     final ok = await _repo.buildLocalEngine(
       config: cfg,
       onLog: (line) {
-        if (_disposed) return;
+        if (_disposed || _backendsShutDown) return;
         _buildLogs.add(line);
         if (_buildLogs.length > 200) _buildLogs.removeAt(0);
         _safeNotify();
       },
     );
-    if (_disposed) return false;
+    if (_disposed || _backendsShutDown) return false;
 
     _isBuilding = false;
     await refreshEnvironmentDetection(
       overrideElanHome: cfg.elanHome,
       overrideProjectDir: cfg.leanProjectDir,
     );
-    if (_disposed) return false;
+    if (_disposed || _backendsShutDown) return false;
     _safeNotify();
     return ok;
   }
 
   void openSetup() {
+    _cancelPendingEval();
     _screen = AppScreen.setup;
     _safeNotify();
   }
 
   void openHub() {
+    _cancelPendingEval();
+    if (_repo.config != null) {
+      _config = _repo.config!;
+    }
+    _activeLevelId = null;
     _screen = _packsResponse == null ? AppScreen.setup : AppScreen.hub;
     _safeNotify();
   }
 
   void openPack(String packId) {
+    _cancelPendingEval();
     _activePackId = packId;
     final pack = activePack;
     if (pack != null && pack.worlds.isNotEmpty) {
       _activeWorldId = pack.worlds.first.id;
+    } else {
+      _activeWorldId = '';
     }
+    _activeLevelId = null;
+    _steps = const [];
+    _evalState = null;
+    _evalError = null;
+    _focusedBranchKey = '';
+    _focusedStepKey = null;
+    _expandedSolvedBranches.clear();
+    _history.clear();
     _screen = AppScreen.map;
     _safeNotify();
   }
 
   void openWorldMap() {
+    _cancelPendingEval();
+    _activeLevelId = null;
     _screen = AppScreen.map;
     _safeNotify();
   }
@@ -427,8 +585,7 @@ class ProofAppViewModel extends ChangeNotifier {
     required String worldId,
     required int levelId,
   }) async {
-    _remoteDebounceTimer?.cancel();
-    _remoteDebounceTimer = null;
+    _cancelRemoteDebounce();
     _activePackId = packId;
     _activeWorldId = worldId;
     _activeLevelId = levelId;
@@ -498,7 +655,38 @@ class ProofAppViewModel extends ChangeNotifier {
   }
 
   Future<void> resetProgress() async {
+    _cancelPendingEval();
     await _repo.resetProgress();
+    if (_disposed || _backendsShutDown) return;
+
+    _steps = const [];
+    _focusedBranchKey = '';
+    _focusedStepKey = null;
+    _expandedSolvedBranches.clear();
+    _history.clear();
+    _evalError = null;
+    _rewriteReverse = false;
+    _rewriteTarget = '';
+    _rewriteOcc = 0;
+
+    if (_screen == AppScreen.level) {
+      final pack = activePack;
+      final world = activeWorld;
+      final lv = activeLevel;
+      if (pack != null && world != null && lv != null) {
+        final stillUnlocked =
+            isWorldUnlocked(pack, world) && isLevelUnlocked(world, lv.id);
+        if (stillUnlocked) {
+          _evalState = EvalResponse.initialFromLevel(lv);
+        } else {
+          _evalState = null;
+          _activeLevelId = null;
+          _screen = AppScreen.map;
+        }
+      } else {
+        _evalState = null;
+      }
+    }
     _safeNotify();
   }
 
@@ -516,8 +704,9 @@ class ProofAppViewModel extends ChangeNotifier {
       _focusedStepKey = stepKey;
       if (stepKey != null) {
         final parsed = TreeOps.splitStepKey(stepKey);
-        if (parsed != null) {
+        if (parsed != null && _focusedBranchKey != parsed.branchKey) {
           _focusedBranchKey = parsed.branchKey;
+          _rewriteTarget = '';
         }
       }
     }
@@ -530,6 +719,8 @@ class ProofAppViewModel extends ChangeNotifier {
         steps: _steps,
         focusedBranchKey: _focusedBranchKey,
         focusedStepKey: _focusedStepKey,
+        expandedSolvedBranches:
+            Set<String>.unmodifiable(_expandedSolvedBranches),
       ),
     );
   }
@@ -581,6 +772,11 @@ class ProofAppViewModel extends ChangeNotifier {
     String stepKey,
     StepNode Function(StepNode) updater,
   ) async {
+    final parsed = TreeOps.splitStepKey(stepKey);
+    if (parsed == null) return;
+    final list = TreeOps.getBranchSteps(_steps, parsed.branchKey);
+    if (list == null || parsed.index >= list.length) return;
+
     _pushUndoSnapshot();
     _steps = TreeOps.updateStepByKey(_steps, stepKey, updater);
     _safeNotify();
@@ -632,7 +828,6 @@ class ProofAppViewModel extends ChangeNotifier {
   ) async {
     final parsed = TreeOps.splitStepKey(sourceStepKey);
     if (parsed == null) return;
-    // Prevent dropping a C-block inside one of its own child branches
     if (targetBranchKey == sourceStepKey ||
         targetBranchKey.startsWith('$sourceStepKey.b')) {
       return;
@@ -663,7 +858,6 @@ class ProofAppViewModel extends ChangeNotifier {
       return;
     }
 
-    // Cross-branch drag move: remove from source branch, adjust target branch key, insert at target
     final movedNode = sourceList[parsed.index];
     final adjustedTargetBranch =
         TreeOps.rewriteFocusAfterRemove(targetBranchKey, sourceStepKey);
@@ -712,7 +906,6 @@ class ProofAppViewModel extends ChangeNotifier {
       movedFrom: parsed.index,
       movedTo: toIdx,
     );
-    // Clear selected step while re-evaluating so activeSnapshot never shows a stale pre-move state
     _focusedStepKey = null;
     final nextSelected = TreeOps.joinStepKey(parsed.branchKey, toIdx);
     _safeNotify();
@@ -721,19 +914,21 @@ class ProofAppViewModel extends ChangeNotifier {
 
   Future<void> removeBlock(String stepKey) async {
     final parsed = TreeOps.splitStepKey(stepKey);
+    if (parsed == null) return;
+    final list = TreeOps.getBranchSteps(_steps, parsed.branchKey);
+    if (list == null || parsed.index >= list.length) return;
+
     _pushUndoSnapshot();
     _steps = TreeOps.removeStepByKey(_steps, stepKey);
     _focusedBranchKey =
         TreeOps.rewriteFocusAfterRemove(_focusedBranchKey, stepKey);
     _focusedStepKey =
         TreeOps.rewriteStepKeyAfterRemove(_focusedStepKey, stepKey);
-    if (parsed != null) {
-      _expandedSolvedBranches = TreeOps.rewriteExpandedAfterMutation(
-        _expandedSolvedBranches,
-        parsed.branchKey,
-        removedAt: parsed.index,
-      );
-    }
+    _expandedSolvedBranches = TreeOps.rewriteExpandedAfterMutation(
+      _expandedSolvedBranches,
+      parsed.branchKey,
+      removedAt: parsed.index,
+    );
     _rewriteTarget = '';
     _safeNotify();
     await _evaluateCurrentTree(fallbackBranchIfMissing: _focusedBranchKey);
@@ -745,15 +940,21 @@ class ProofAppViewModel extends ChangeNotifier {
         steps: _steps,
         focusedBranchKey: _focusedBranchKey,
         focusedStepKey: _focusedStepKey,
+        expandedSolvedBranches:
+            Set<String>.unmodifiable(_expandedSolvedBranches),
       ),
     );
     if (prev == null) return;
     _steps = prev.steps;
     _focusedBranchKey = prev.focusedBranchKey;
-    _focusedStepKey = prev.focusedStepKey;
+    _focusedStepKey = null;
+    _expandedSolvedBranches = Set<String>.of(prev.expandedSolvedBranches);
     _rewriteTarget = '';
     _safeNotify();
-    await _evaluateCurrentTree(fallbackBranchIfMissing: _focusedBranchKey);
+    await _evaluateCurrentTree(
+      fallbackBranchIfMissing: _focusedBranchKey,
+      selectStepAfterEval: prev.focusedStepKey,
+    );
   }
 
   Future<void> redo() async {
@@ -762,21 +963,26 @@ class ProofAppViewModel extends ChangeNotifier {
         steps: _steps,
         focusedBranchKey: _focusedBranchKey,
         focusedStepKey: _focusedStepKey,
+        expandedSolvedBranches:
+            Set<String>.unmodifiable(_expandedSolvedBranches),
       ),
     );
     if (next == null) return;
     _steps = next.steps;
     _focusedBranchKey = next.focusedBranchKey;
-    _focusedStepKey = next.focusedStepKey;
+    _focusedStepKey = null;
+    _expandedSolvedBranches = Set<String>.of(next.expandedSolvedBranches);
     _rewriteTarget = '';
     _safeNotify();
-    await _evaluateCurrentTree(fallbackBranchIfMissing: _focusedBranchKey);
+    await _evaluateCurrentTree(
+      fallbackBranchIfMissing: _focusedBranchKey,
+      selectStepAfterEval: next.focusedStepKey,
+    );
   }
 
   Future<void> retryLevel() async {
     if (_steps.isEmpty) return;
-    _remoteDebounceTimer?.cancel();
-    _remoteDebounceTimer = null;
+    _cancelRemoteDebounce();
     _pushUndoSnapshot();
     _steps = const [];
     _focusedBranchKey = '';
@@ -798,7 +1004,10 @@ class ProofAppViewModel extends ChangeNotifier {
     await _evaluateCurrentTree(immediate: true);
   }
 
-  Future<void> retryLastEvaluation() => _evaluateCurrentTree(immediate: true);
+  Future<void> retryLastEvaluation() {
+    _repo.resetBackendCircuitBreaker();
+    return _evaluateCurrentTree(immediate: true);
+  }
 
   Future<void> _evaluateCurrentTree({
     bool autoAdvanceSolvedBranch = false,
@@ -810,8 +1019,7 @@ class ProofAppViewModel extends ChangeNotifier {
     final lv = activeLevel;
     if (lv == null) return;
 
-    _remoteDebounceTimer?.cancel();
-    _remoteDebounceTimer = null;
+    _cancelRemoteDebounce();
 
     if (_steps.isEmpty) {
       unawaited(_repo.saveProof(lv.storageKey, const []));
@@ -829,16 +1037,20 @@ class ProofAppViewModel extends ChangeNotifier {
     _evalError = null;
     _safeNotify();
 
-    // Coalesce burst edits in Remote Mode to avoid self-triggering IP concurrency limits
     if (!immediate &&
         _config.mode == BackendMode.remote &&
         _remoteEvalDebounce > Duration.zero) {
       final wait = Completer<void>();
+      _remoteDebounceCompleter = wait;
       _remoteDebounceTimer = Timer(_remoteEvalDebounce, () {
+        if (identical(_remoteDebounceCompleter, wait)) {
+          _remoteDebounceCompleter = null;
+          _remoteDebounceTimer = null;
+        }
         if (!wait.isCompleted) wait.complete();
       });
       await wait.future;
-      if (_disposed || nonce != _evalNonce) return;
+      if (_disposed || _backendsShutDown || nonce != _evalNonce) return;
     }
 
     try {
@@ -848,14 +1060,11 @@ class ProofAppViewModel extends ChangeNotifier {
         levelId: lv.id,
         steps: _steps,
       );
-      if (_disposed || nonce != _evalNonce) return;
+      if (_disposed || _backendsShutDown || nonce != _evalNonce) return;
+
       _evalState = res;
       _isEvaluating = false;
-
       _steps = BranchAritySync.sync(_steps, res);
-      // Persist AFTER syncing branch arities so normalized arities are stored cleanly
-      await _repo.saveProof(lv.storageKey, _steps);
-      if (_disposed || nonce != _evalNonce) return;
 
       if (selectStepAfterEval != null &&
           res.stepSnapshots.containsKey(selectStepAfterEval)) {
@@ -892,15 +1101,24 @@ class ProofAppViewModel extends ChangeNotifier {
         if (!exists) _rewriteTarget = '';
       }
 
-      if (res.solved && res.kernelVerified && res.sorryCount == 0) {
-        await _repo.markSolved(lv.storageKey);
-      }
+      final isSolved = res.solved && res.kernelVerified && res.sorryCount == 0;
+      final persistFuture = _repo.saveProofAndMarkSolved(
+        lv.storageKey,
+        _steps,
+        solved: isSolved,
+      );
       _safeNotify();
+      await persistFuture;
     } catch (e) {
-      if (_disposed || nonce != _evalNonce) return;
+      if (_disposed ||
+          _backendsShutDown ||
+          nonce != _evalNonce ||
+          e is SupersededEvalException) {
+        return;
+      }
       unawaited(_repo.saveProof(lv.storageKey, _steps));
       _isEvaluating = false;
-      _evalError = e.toString();
+      _evalError = formatUserError(e);
       _safeNotify();
     }
   }
@@ -947,22 +1165,32 @@ class ProofAppViewModel extends ChangeNotifier {
     _chromeNotifier.dispose();
   }
 
-  /// Clean async shutdown awaiting storage writes and local Lean process termination.
-  Future<void> disposeAsync() async {
-    _disposed = true;
-    _remoteDebounceTimer?.cancel();
-    _remoteDebounceTimer = null;
-    _disposeScopedNotifiers();
+  /// Shuts down timers, cancels pending work, flushes storage writes, and stops
+  /// backend processes without disposing Flutter [ValueNotifier]s while widgets
+  /// may still be mounted (e.g. during `AppLifecycleListener.onExitRequested`).
+  Future<void> shutdownBackends() async {
+    if (_backendsShutDown) return;
+    _backendsShutDown = true;
+    _cancelPendingEval();
+    _connectNonce++;
     await _repo.dispose();
   }
 
+  /// Clean async shutdown awaiting storage writes and local Lean process
+  /// termination safely before widget tree teardown.
+  Future<void> disposeAsync() => shutdownBackends();
+
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
-    _remoteDebounceTimer?.cancel();
-    _remoteDebounceTimer = null;
+    _cancelPendingEval();
+    _connectNonce++;
+    if (!_backendsShutDown) {
+      _backendsShutDown = true;
+      unawaited(_repo.dispose());
+    }
     _disposeScopedNotifiers();
-    unawaited(_repo.dispose());
     super.dispose();
   }
 }

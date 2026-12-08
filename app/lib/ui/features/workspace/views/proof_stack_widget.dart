@@ -32,7 +32,7 @@ class ProofStackWidget extends StatelessWidget {
     final breadcrumb = vm.focusBreadcrumb;
     final compactActionStyle = TextButton.styleFrom(
       visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     );
     final compactOutlinedStyle = OutlinedButton.styleFrom(
       visualDensity: VisualDensity.compact,
@@ -51,24 +51,24 @@ class ProofStackWidget extends StatelessWidget {
         ),
         Column(
           children: [
-            // Sleek single-row Workspace Action Toolbar at desktop widths
+            // Focused Canvas Action Toolbar (Undo / Redo / Retry | Peek Lean)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.95),
-                border: const Border(
+              decoration: const BoxDecoration(
+                color: ScratchPalette.panelBg,
+                border: Border(
                   bottom: BorderSide(color: ScratchPalette.borderLight),
                 ),
               ),
               child: Wrap(
-                spacing: 6,
+                spacing: 8,
                 runSpacing: 4,
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Wrap(
-                    spacing: 5,
+                    spacing: 6,
                     runSpacing: 4,
                     children: [
                       OutlinedButton.icon(
@@ -110,35 +110,13 @@ class ProofStackWidget extends StatelessWidget {
                       ),
                     ],
                   ),
-                  Wrap(
-                    spacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TextButton.icon(
-                        style: compactActionStyle,
-                        onPressed: () => unawaited(
-                          showPeekLeanDialog(context, vm),
-                        ),
-                        icon: const Icon(Icons.code_rounded, size: 16),
-                        label: const Text('Peek Lean'),
-                      ),
-                      TextButton.icon(
-                        style: compactActionStyle,
-                        onPressed: () => unawaited(
-                          showQuickHelpDialog(context),
-                        ),
-                        icon: const Icon(Icons.help_outline_rounded, size: 16),
-                        label: const Text('Guide'),
-                      ),
-                      TextButton.icon(
-                        style: compactActionStyle,
-                        onPressed: () => unawaited(
-                          showBugReportDialog(context, vm),
-                        ),
-                        icon: const Icon(Icons.bug_report_outlined, size: 16),
-                        label: const Text('Bug'),
-                      ),
-                    ],
+                  TextButton.icon(
+                    style: compactActionStyle,
+                    onPressed: () => unawaited(
+                      showPeekLeanDialog(context, vm),
+                    ),
+                    icon: const Icon(Icons.code_rounded, size: 16),
+                    label: const Text('Peek Lean'),
                   ),
                 ],
               ),
@@ -152,7 +130,12 @@ class ProofStackWidget extends StatelessWidget {
                   horizontal: 14,
                   vertical: 5,
                 ),
-                color: ScratchPalette.warnBg,
+                decoration: const BoxDecoration(
+                  color: ScratchPalette.warnBg,
+                  border: Border(
+                    bottom: BorderSide(color: ScratchPalette.borderLight),
+                  ),
+                ),
                 child: Wrap(
                   spacing: 4,
                   runSpacing: 4,
@@ -161,7 +144,7 @@ class ProofStackWidget extends StatelessWidget {
                     for (var i = 0; i < breadcrumb.length; i++) ...[
                       if (i > 0)
                         const Icon(
-                          Icons.chevron_right,
+                          Icons.chevron_right_rounded,
                           size: 14,
                           color: ScratchPalette.warnInk,
                         ),
@@ -178,8 +161,8 @@ class ProofStackWidget extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: i == breadcrumb.length - 1
-                                  ? FontWeight.w900
-                                  : FontWeight.w600,
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                               color: ScratchPalette.warnInk,
                             ),
                           ),
@@ -216,10 +199,10 @@ class ProofStackWidget extends StatelessWidget {
                               const SizedBox(width: 7),
                               Expanded(
                                 child: Text(
-                                  'when proving  L${lv.id}: ${lv.title}',
+                                  'when proving L${lv.id}: ${lv.title}',
                                   style: const TextStyle(
                                     color: ScratchPalette.darkGoldInk,
-                                    fontWeight: FontWeight.w900,
+                                    fontWeight: FontWeight.w700,
                                     fontSize: 14,
                                   ),
                                 ),
@@ -295,11 +278,16 @@ class _BranchChain extends StatelessWidget {
     }
   }
 
-  bool _canAcceptDrop(BlockDragData? data) {
+  bool _canAcceptDropAt(BlockDragData? data, int insertIndex) {
     if (data == null) return false;
     if (data is StackBlockDragData) {
       if (branchKey == data.stepKey ||
           branchKey.startsWith('${data.stepKey}.b')) {
+        return false;
+      }
+      // Reject no-op reorder drops directly before or after the dragged block.
+      if (data.branchKey == branchKey &&
+          (insertIndex == data.index || insertIndex == data.index + 1)) {
         return false;
       }
     }
@@ -318,10 +306,6 @@ class _BranchChain extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < steps.length; i++) ...[
-          _DropSlotBar(
-            onWillAccept: _canAcceptDrop,
-            onAccept: (data) => _acceptDrop(data, i),
-          ),
           _StepBlockDispatcher(
             vm: vm,
             step: steps[i],
@@ -331,44 +315,45 @@ class _BranchChain extends StatelessWidget {
             siblingCount: steps.length,
             eval: eval,
             onRequestBlockTray: onRequestBlockTray,
+            canAcceptDropAt: _canAcceptDropAt,
+            onAcceptDropAt: _acceptDrop,
           ),
           if (vm.focusedStepKey == TreeOps.joinStepKey(branchKey, i))
             Container(
               margin: const EdgeInsets.only(top: 6, bottom: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: ScratchPalette.motionFill.withValues(alpha: 0.14),
+                color: ScratchPalette.brandInk.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: ScratchPalette.motionFill,
-                  width: 1.5,
+                  color: ScratchPalette.brandInk.withValues(alpha: 0.45),
                 ),
               ),
               child: Row(
                 children: [
                   const Icon(
-                    Icons.subdirectory_arrow_right,
+                    Icons.subdirectory_arrow_right_rounded,
                     size: 15,
-                    color: ScratchPalette.motionFill,
+                    color: ScratchPalette.brandInk,
                   ),
                   const SizedBox(width: 6),
                   const Expanded(
                     child: Text(
-                      'Time-Travel active · Next block inserts right here',
+                      'Inspecting step · Next block inserts below',
                       style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: ScratchPalette.motionBorder,
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w700,
+                        color: ScratchPalette.brandInk,
                       ),
                     ),
                   ),
                   TextButton(
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     onPressed: () => vm.selectStep(null),
-                    child: const Text('Back to tail'),
+                    child: const Text('Back to end'),
                   ),
                 ],
               ),
@@ -376,10 +361,10 @@ class _BranchChain extends StatelessWidget {
         ],
         if (!isSolved && blockedByOpenCBlock)
           Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 4),
+            margin: const EdgeInsets.only(top: 12, bottom: 4),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: ScratchPalette.panelBg,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: ScratchPalette.borderLight),
             ),
@@ -406,7 +391,8 @@ class _BranchChain extends StatelessWidget {
           )
         else if (!isSolved)
           DragTarget<BlockDragData>(
-            onWillAcceptWithDetails: (d) => _canAcceptDrop(d.data),
+            onWillAcceptWithDetails: (d) =>
+                _canAcceptDropAt(d.data, steps.length),
             onAcceptWithDetails: (d) => _acceptDrop(d.data, steps.length),
             builder: (context, candidateData, rejectedData) {
               final isHovering = candidateData.isNotEmpty;
@@ -415,7 +401,7 @@ class _BranchChain extends StatelessWidget {
                 button: true,
                 label: isFocused
                     ? 'Active snap target for proof blocks'
-                    : 'Focus this branch to snap blocks',
+                    : 'Focus this branch to add blocks',
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
@@ -433,17 +419,18 @@ class _BranchChain extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: isHovering
-                            ? ScratchPalette.motionFill.withValues(alpha: 0.22)
+                            ? ScratchPalette.brandInk.withValues(alpha: 0.16)
                             : (isFocused
-                                ? ScratchPalette.motionFill
-                                    .withValues(alpha: 0.12)
-                                : Colors.white.withValues(alpha: 0.72)),
+                                ? ScratchPalette.brandInk
+                                    .withValues(alpha: 0.08)
+                                : ScratchPalette.panelBg
+                                    .withValues(alpha: 0.82)),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: active
-                              ? ScratchPalette.motionFill
-                              : ScratchPalette.borderLight,
-                          width: active ? 2.0 : 1.2,
+                              ? ScratchPalette.brandInk
+                              : ScratchPalette.borderStrong,
+                          width: active ? 1.6 : 1.0,
                         ),
                       ),
                       child: Row(
@@ -452,27 +439,27 @@ class _BranchChain extends StatelessWidget {
                             isHovering
                                 ? Icons.download_done_rounded
                                 : (isFocused
-                                    ? Icons.add_circle_rounded
-                                    : Icons.radio_button_unchecked),
+                                    ? Icons.add_circle_outline_rounded
+                                    : Icons.radio_button_unchecked_rounded),
                             size: 16,
                             color: active
-                                ? ScratchPalette.motionFill
+                                ? ScratchPalette.brandInk
                                 : ScratchPalette.inkMuted,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               isHovering
-                                  ? 'Release to snap block here!'
+                                  ? 'Release to place block here'
                                   : (isFocused
-                                      ? 'Active snap target — tap or drag a block here!'
-                                      : 'Tap or drop a block here to snap into this branch'),
+                                      ? 'Drop or select a block to add here'
+                                      : 'Select this branch or drop a block here'),
                               style: TextStyle(
                                 fontSize: 12.2,
                                 fontWeight:
-                                    active ? FontWeight.w800 : FontWeight.w600,
+                                    active ? FontWeight.w700 : FontWeight.w500,
                                 color: active
-                                    ? ScratchPalette.motionBorder
+                                    ? ScratchPalette.brandInk
                                     : ScratchPalette.inkMuted,
                               ),
                             ),
@@ -498,16 +485,16 @@ class _BranchChain extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.check_circle,
+                  Icons.check_circle_rounded,
                   size: 14,
                   color: ScratchPalette.finishFill,
                 ),
                 SizedBox(width: 6),
                 Text(
-                  'Branch proved in Lean 4!',
+                  'Branch proved',
                   style: TextStyle(
                     fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     color: ScratchPalette.successInk,
                   ),
                 ),
@@ -515,44 +502,6 @@ class _BranchChain extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _DropSlotBar extends StatelessWidget {
-  const _DropSlotBar({
-    required this.onWillAccept,
-    required this.onAccept,
-  });
-
-  final bool Function(BlockDragData?) onWillAccept;
-  final void Function(BlockDragData) onAccept;
-
-  @override
-  Widget build(BuildContext context) {
-    return DragTarget<BlockDragData>(
-      onWillAcceptWithDetails: (d) => onWillAccept(d.data),
-      onAcceptWithDetails: (d) => onAccept(d.data),
-      builder: (context, candidateData, rejectedData) {
-        final hovering = candidateData.isNotEmpty;
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: hovering ? 14 : 3,
-          margin: hovering
-              ? const EdgeInsets.symmetric(vertical: 3)
-              : EdgeInsets.zero,
-          decoration: hovering
-              ? BoxDecoration(
-                  color: ScratchPalette.motionFill.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: ScratchPalette.motionFill,
-                    width: 2,
-                  ),
-                )
-              : null,
-        );
-      },
     );
   }
 }
@@ -566,6 +515,8 @@ class _StepBlockDispatcher extends StatelessWidget {
     required this.siblingIndex,
     required this.siblingCount,
     required this.eval,
+    required this.canAcceptDropAt,
+    required this.onAcceptDropAt,
     this.onRequestBlockTray,
   });
 
@@ -576,6 +527,8 @@ class _StepBlockDispatcher extends StatelessWidget {
   final int siblingIndex;
   final int siblingCount;
   final EvalResponse? eval;
+  final bool Function(BlockDragData? data, int insertIndex) canAcceptDropAt;
+  final void Function(BlockDragData data, int insertIndex) onAcceptDropAt;
   final VoidCallback? onRequestBlockTray;
 
   bool _isMultiBranchCBlock(StepSnap? snap) {
@@ -599,7 +552,7 @@ class _StepBlockDispatcher extends StatelessWidget {
   }
 
   Future<void> _pickCasesOrInductionTarget(BuildContext context) async {
-    final snap = vm.activeSnapshot;
+    final snap = vm.snapshotBeforeStep(stepKey)?.state ?? vm.activeSnapshot;
     final choices = <PickerChoice>[];
     if (step.kind == 'induction') {
       final natVars = snap.objects
@@ -680,6 +633,8 @@ class _StepBlockDispatcher extends StatelessWidget {
         hasError: hasError,
         isSelected: isSelected,
         onPickTarget: () => unawaited(_pickCasesOrInductionTarget(context)),
+        canAcceptDropAt: canAcceptDropAt,
+        onAcceptDropAt: onAcceptDropAt,
         buildBranchChain: (childKey, childSteps) => _BranchChain(
           vm: vm,
           branchKey: childKey,
@@ -704,6 +659,8 @@ class _StepBlockDispatcher extends StatelessWidget {
       semanticLabel: _semanticBlockSummary(),
       onPickCasesOrInductionTarget: () =>
           unawaited(_pickCasesOrInductionTarget(context)),
+      canAcceptDropAt: canAcceptDropAt,
+      onAcceptDropAt: onAcceptDropAt,
     );
   }
 }

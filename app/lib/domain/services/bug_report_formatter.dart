@@ -8,13 +8,34 @@ import '../models/step_node.dart';
 class BugReportFormatter {
   const BugReportFormatter._();
 
-  static final RegExp _winPathRe = RegExp(r'''[A-Za-z]:[/\\][^\s"'`<>|]+''');
-  static final RegExp _posixHomePathRe =
-      RegExp(r'''/(?:Users|home)/[^\s"'`<>|]+''');
+  static final RegExp _quotedPathRe = RegExp(
+    r'''(?<=["'])(?:[A-Za-z]:[/\\]|\\\\[^\\/\s"'`<>|\r\n]+\\|/(?:Users|home|root|tmp|var/folders|Volumes)/)[^"'`\r\n<>|]+(?=["'])''',
+  );
+  static final RegExp _winBackslashPathRe = RegExp(
+    r'''[A-Za-z]:\\(?:[^\\/\r\n"'`<>|:;,]+(?: (?!(?:and|or|at|in|to|from|with|for)\b)[^\\/\r\n"'`<>|:;,]+)*\\)*[^\s"'`<>|\r\n,;)\]]+''',
+  );
+  static final RegExp _winSlashPathRe = RegExp(
+    r'''[A-Za-z]:/(?:[^\\/\r\n"'`<>|:;,()]+(?: (?!(?:and|or|at|in|to|from|with|for|http|https)\b)[^\\/\r\n"'`<>|:;,()]+)*/)*[^\s"'`<>|\r\n,;)\]]+''',
+  );
+  static final RegExp _uncPathRe = RegExp(
+    r'''\\\\(?:\?\\[A-Za-z]:\\|[^\\/\s"'`<>|\r\n]+\\)(?:[^\\/\r\n"'`<>|:;,]+(?: (?!(?:and|or|at|in|to|from|with|for)\b)[^\\/\r\n"'`<>|:;,]+)*\\)*[^\s"'`<>|\r\n,;)\]]+''',
+  );
+  static final RegExp _posixLocalPathRe = RegExp(
+    r'''/(?:Users|home|root|tmp|var/folders|Volumes)/(?:[^\\/\r\n"'`<>|:;,()]+(?: (?!(?:and|or|at|in|to|from|with|for|http|https)\b)[^\\/\r\n"'`<>|:;,()]+)*/)*[^\s"'`<>|\r\n,;)\]]+''',
+  );
+  static final RegExp _backtickRunRe = RegExp(r'`{3,}');
 
   static String redactLocalPaths(String input) => input
-      .replaceAll(_winPathRe, '<local-path>')
-      .replaceAll(_posixHomePathRe, '<local-path>');
+      .replaceAll(_quotedPathRe, '<local-path>')
+      .replaceAll(_uncPathRe, '<local-path>')
+      .replaceAll(_winBackslashPathRe, '<local-path>')
+      .replaceAll(_winSlashPathRe, '<local-path>')
+      .replaceAll(_posixLocalPathRe, '<local-path>');
+
+  static String _escapeCodeFenceBody(String text) => text.replaceAllMapped(
+        _backtickRunRe,
+        (m) => m.group(0)!.replaceAll('``', r'`\`'),
+      );
 
   static String formatLeanFile({
     required GamePack? pack,
@@ -33,7 +54,7 @@ class BugReportFormatter {
         : level.leanTheoremHeader;
     final lines = evalState?.leanProofLines ?? const [];
     if (lines.isEmpty) {
-      buf.write('$header\n  -- snap blocks to prove!');
+      buf.write('$header\n  -- add blocks to build the proof');
     } else {
       buf.write('$header\n${lines.join('\n')}');
     }
@@ -51,14 +72,23 @@ class BugReportFormatter {
     required String platformLabel,
     String? evalError,
   }) {
-    final treeJson = const JsonEncoder.withIndent('  ')
-        .convert(steps.map((s) => s.toJson()).toList());
-    final rawError = evalState?.firstError?.leanMessage ?? evalError ?? 'None';
-    final safeError = redactLocalPaths(rawError);
-    final leanText = formatLeanFile(
-      pack: pack,
-      level: level,
-      evalState: evalState,
+    final treeJson = _escapeCodeFenceBody(
+      const JsonEncoder.withIndent('  ')
+          .convert(steps.map((s) => s.toJson()).toList()),
+    );
+    final activeEvalError = evalError?.trim();
+    final rawError = (activeEvalError != null && activeEvalError.isNotEmpty)
+        ? activeEvalError
+        : (evalState?.firstError?.leanMessage ?? 'None');
+    final safeError = _escapeCodeFenceBody(redactLocalPaths(rawError));
+    final leanText = _escapeCodeFenceBody(
+      redactLocalPaths(
+        formatLeanFile(
+          pack: pack,
+          level: level,
+          evalState: evalState,
+        ),
+      ),
     );
 
     return '''## Environment

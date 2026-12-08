@@ -19,7 +19,7 @@ class CampaignProgress {
           break;
         }
       }
-      if (reqWorld == null) continue;
+      if (reqWorld == null) return false;
       final allSolved = reqWorld.levels.every(
         (lv) => solvedKeys.contains(lv.storageKey),
       );
@@ -28,22 +28,23 @@ class CampaignProgress {
     return true;
   }
 
+  static LevelMeta? previousLevel(WorldMeta world, int levelId) {
+    final idx = world.levels.indexWhere((lv) => lv.id == levelId);
+    if (idx <= 0) return null;
+    return world.levels[idx - 1];
+  }
+
   static bool isLevelUnlocked(
     WorldMeta world,
     int levelId, {
     required Set<String> solvedKeys,
     required bool sandboxMode,
   }) {
-    if (sandboxMode || levelId <= 1) return true;
-    LevelMeta? prev;
-    for (final lv in world.levels) {
-      if (lv.id == levelId - 1) {
-        prev = lv;
-        break;
-      }
-    }
-    if (prev == null) return true;
-    return solvedKeys.contains(prev.storageKey);
+    if (sandboxMode) return true;
+    final idx = world.levels.indexWhere((lv) => lv.id == levelId);
+    if (idx < 0) return false;
+    if (idx == 0) return true;
+    return solvedKeys.contains(world.levels[idx - 1].storageKey);
   }
 
   static int solvedInPack(GamePack pack, Set<String> solvedKeys) {

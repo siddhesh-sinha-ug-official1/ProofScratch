@@ -15,11 +15,12 @@ class WorldMapView extends StatelessWidget {
   Widget build(BuildContext context) {
     final pack = vm.activePack;
     if (pack == null) {
-      return const Center(child: Text('No game packs loaded.'));
+      return const Center(child: Text('No courses loaded.'));
     }
 
     final accent = ScratchPalette.accentForPack(pack.id);
     final accentInk = ScratchPalette.accentInkForPack(pack.id);
+    final symbol = ScratchPalette.symbolForPack(pack.id);
     final tiers = <int, List<WorldMeta>>{};
     for (final w in pack.worlds) {
       tiers.putIfAbsent(w.tier, () => []).add(w);
@@ -27,17 +28,17 @@ class WorldMapView extends StatelessWidget {
     final sortedTiers = tiers.keys.toList()..sort();
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1120),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Overflow-safe Responsive Header
+              // Editorial Header
               Wrap(
-                spacing: 12,
-                runSpacing: 10,
+                spacing: 14,
+                runSpacing: 12,
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
@@ -48,25 +49,49 @@ class WorldMapView extends StatelessWidget {
                     children: [
                       OutlinedButton.icon(
                         onPressed: vm.openHub,
-                        icon: const Icon(Icons.arrow_back, size: 17),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 16),
                         label: const Text('All Games'),
                       ),
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            ScratchPalette.packIconData(pack.id),
-                            size: 24,
-                            color: accentInk,
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: accentInk,
+                                width: 1.4,
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                symbol,
+                                style: TextStyle(
+                                  fontFamily: 'DejaVuSans',
+                                  fontFamilyFallback: const ['DejaVuSansMono'],
+                                  fontSize: symbol.length > 2 ? 12 : 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Flexible(
-                            child: Text(
-                              pack.title,
-                              style: const TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w900,
-                                color: ScratchPalette.inkDark,
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                pack.title,
+                                style: const TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: ScratchPalette.inkDark,
+                                ),
                               ),
                             ),
                           ),
@@ -75,26 +100,34 @@ class WorldMapView extends StatelessWidget {
                     ],
                   ),
                   Wrap(
-                    spacing: 8,
+                    spacing: 14,
+                    runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Chip(
-                        backgroundColor: accent.withValues(alpha: 0.14),
-                        side: BorderSide.none,
-                        label: Text(
-                          '${vm.solvedInPack(pack)} / ${pack.totalLevels} Proved',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: accentInk,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ScratchPalette.surfaceMuted,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: ScratchPalette.borderLight),
+                        ),
+                        child: Text(
+                          '${vm.solvedInPack(pack)} / ${pack.totalLevels} proved',
+                          style: mathMonoBoldStyle.copyWith(
+                            fontSize: 12,
+                            color: ScratchPalette.inkDark,
                           ),
                         ),
                       ),
                       Tooltip(
                         message:
-                            'Bypass prerequisite gates and jump to any world or level',
+                            'Bypass prerequisite gates and open any world or level',
                         child: Semantics(
                           toggled: vm.sandboxMode,
-                          label: 'Unlock All levels in sandbox mode',
+                          label: 'Unlock All levels',
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -106,6 +139,7 @@ class WorldMapView extends StatelessWidget {
                                   color: ScratchPalette.inkMuted,
                                 ),
                               ),
+                              const SizedBox(width: 4),
                               Switch(
                                 value: vm.sandboxMode,
                                 onChanged: (v) =>
@@ -119,41 +153,32 @@ class WorldMapView extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 pack.subtitle,
                 style: const TextStyle(
-                  fontSize: 14,
+                  fontSize: 13.8,
                   color: ScratchPalette.inkMuted,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
 
               for (final tier in sortedTiers) ...[
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 10, top: 6),
+                  padding: const EdgeInsets.only(bottom: 12, top: 4),
                   child: Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          tier == 0 ? 'START HERE' : 'TIER $tier',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: accentInk,
-                            letterSpacing: 0.6,
-                          ),
+                      Text(
+                        tier == 0 ? 'Fundamentals' : 'Tier $tier',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                          color: ScratchPalette.inkMuted,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 12),
                       const Expanded(child: Divider()),
                     ],
                   ),
@@ -161,29 +186,63 @@ class WorldMapView extends StatelessWidget {
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final worlds = tiers[tier]!;
-                    final cols = constraints.maxWidth >= 900
-                        ? (worlds.length == 1 ? 1 : 2)
-                        : 1;
-                    return Wrap(
-                      spacing: 14,
-                      runSpacing: 14,
-                      children: [
-                        for (final w in worlds)
-                          SizedBox(
-                            width:
-                                (constraints.maxWidth - 14 * (cols - 1)) / cols,
-                            child: _WorldCard(
+                    final twoCol =
+                        constraints.maxWidth >= 860 && worlds.length > 1;
+                    if (!twoCol) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < worlds.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 14),
+                            _WorldCard(
                               pack: pack,
-                              world: w,
+                              world: worlds[i],
                               vm: vm,
                               accent: accent,
                             ),
+                          ],
+                        ],
+                      );
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < worlds.length; i += 2) ...[
+                          if (i > 0) const SizedBox(height: 14),
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: _WorldCard(
+                                    pack: pack,
+                                    world: worlds[i],
+                                    vm: vm,
+                                    accent: accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                if (i + 1 < worlds.length)
+                                  Expanded(
+                                    child: _WorldCard(
+                                      pack: pack,
+                                      world: worlds[i + 1],
+                                      vm: vm,
+                                      accent: accent,
+                                    ),
+                                  )
+                                else
+                                  const Expanded(child: SizedBox.shrink()),
+                              ],
+                            ),
                           ),
+                        ],
                       ],
                     );
                   },
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 18),
               ],
             ],
           ),
@@ -215,7 +274,9 @@ class _WorldCard extends StatelessWidget {
     final reqNames = world.requires.map(pack.worldTitleForId).join(', ');
 
     return Card(
-      color: unlocked ? Colors.white : const Color(0xFFF8FAFC),
+      color: unlocked
+          ? ScratchPalette.panelBg
+          : ScratchPalette.surfaceMuted.withValues(alpha: 0.72),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -224,18 +285,25 @@ class _WorldCard extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
-                    color: accent.withValues(alpha: unlocked ? 0.14 : 0.08),
-                    borderRadius: BorderRadius.circular(10),
+                    color: unlocked
+                        ? accent.withValues(alpha: 0.08)
+                        : ScratchPalette.surfaceMuted,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: unlocked
+                          ? accent.withValues(alpha: 0.22)
+                          : ScratchPalette.borderLight,
+                    ),
                   ),
                   child: Icon(
                     ScratchPalette.worldIconData(world.id),
-                    size: 20,
+                    size: 19,
                     color: unlocked
                         ? ScratchPalette.accentInkForPack(pack.id)
-                        : ScratchPalette.inkMuted,
+                        : ScratchPalette.inkSubtle,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -246,8 +314,8 @@ class _WorldCard extends StatelessWidget {
                       Text(
                         world.title,
                         style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
                           color: unlocked
                               ? ScratchPalette.inkDark
                               : ScratchPalette.inkMuted,
@@ -258,7 +326,7 @@ class _WorldCard extends StatelessWidget {
                           'Requires: $reqNames',
                           style: const TextStyle(
                             fontSize: 11.5,
-                            color: ScratchPalette.inkMuted,
+                            color: ScratchPalette.inkSubtle,
                           ),
                         ),
                     ],
@@ -266,26 +334,43 @@ class _WorldCard extends StatelessWidget {
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                    horizontal: 9,
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
                     color: allDone
                         ? ScratchPalette.successBg
-                        : const Color(0xFFF1F5F9),
+                        : ScratchPalette.surfaceMuted,
                     borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    allDone
-                        ? '★ Complete'
-                        : '$solvedCount / ${world.levels.length}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+                    border: Border.all(
                       color: allDone
-                          ? ScratchPalette.successInk
-                          : ScratchPalette.inkDark,
+                          ? ScratchPalette.successBorder
+                          : ScratchPalette.borderLight,
                     ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (allDone) ...[
+                        const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: ScratchPalette.successInk,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        allDone
+                            ? 'Complete'
+                            : '$solvedCount / ${world.levels.length}',
+                        style: mathMonoBoldStyle.copyWith(
+                          fontSize: 11.5,
+                          color: allDone
+                              ? ScratchPalette.successInk
+                              : ScratchPalette.inkMuted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -296,6 +381,7 @@ class _WorldCard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 13,
                 color: ScratchPalette.inkMuted,
+                height: 1.4,
               ),
             ),
             const SizedBox(height: 12),
@@ -317,9 +403,12 @@ class _WorldCard extends StatelessWidget {
                       ),
                     ),
                     onLockedTap: () {
+                      final prevLabel = vm.previousLevelLabel(world, lv.id);
                       final msg = !unlocked
-                          ? 'Finish $reqNames first — or turn on Unlock All!'
-                          : 'Prove L${lv.id - 1} first — or turn on Unlock All!';
+                          ? 'Finish $reqNames first, or enable Unlock All.'
+                          : (prevLabel != null
+                              ? 'Prove $prevLabel first, or enable Unlock All.'
+                              : 'Complete earlier levels first, or enable Unlock All.');
                       ScaffoldMessenger.of(context)
                         ..hideCurrentSnackBar()
                         ..showSnackBar(SnackBar(content: Text(msg)));
@@ -357,7 +446,7 @@ class _LevelPill extends StatelessWidget {
         ? ScratchPalette.finishFill
         : (unlocked
             ? (level.isBoss ? ScratchPalette.orangeFill : accent)
-            : const Color(0xFFE2E8F0));
+            : ScratchPalette.surfaceMuted);
     final fg = unlocked || solved ? Colors.white : ScratchPalette.inkMuted;
     final stateLabel = solved
         ? 'proved'
@@ -371,48 +460,57 @@ class _LevelPill extends StatelessWidget {
         label: 'Level ${level.id} ${level.title}, $stateLabel',
         child: Material(
           color: bg,
-          borderRadius: BorderRadius.circular(10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(9),
+            side: !unlocked && !solved
+                ? const BorderSide(color: ScratchPalette.borderLight)
+                : BorderSide.none,
+          ),
+          clipBehavior: Clip.antiAlias,
           child: InkWell(
-            borderRadius: BorderRadius.circular(10),
             onTap: unlocked ? onTap : onLockedTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!unlocked)
-                    const Icon(
-                      Icons.lock_outline,
-                      size: 13,
-                      color: ScratchPalette.inkMuted,
-                    )
-                  else if (solved)
-                    const Icon(
-                      Icons.check_circle,
-                      size: 14,
-                      color: Colors.white,
-                    )
-                  else if (level.isBoss)
-                    const Icon(
-                      Icons.workspace_premium_rounded,
-                      size: 14,
-                      color: Colors.white,
-                    ),
-                  if (!unlocked || solved || level.isBoss)
-                    const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      'L${level.id} ${level.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 12.2,
-                        fontWeight: FontWeight.w800,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 34),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!unlocked)
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 13.5,
+                        color: ScratchPalette.inkSubtle,
+                      )
+                    else if (solved)
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      )
+                    else if (level.isBoss)
+                      const Icon(
+                        Icons.workspace_premium_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                    if (!unlocked || solved || level.isBoss)
+                      const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        'L${level.id} ${level.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

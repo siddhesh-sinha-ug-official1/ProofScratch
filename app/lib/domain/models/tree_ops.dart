@@ -9,11 +9,29 @@ import 'step_node.dart';
 ///   - Child branch `k` of step `s`: `"$s.b$k"` (e.g., `"0.b0"`, `"0.b1.2.b0"`)
 class TreeOps {
   static int _uidSeq = 0;
+  static final RegExp _uidSeqRe = RegExp(r'^s_(\d+)$');
 
-  /// Deterministic sequential UID (zero wall-clock dependency).
+  /// Deterministic sequential UID without wall-clock dependency.
   static String nextUid() {
     _uidSeq += 1;
     return 's_$_uidSeq';
+  }
+
+  /// Advances the UID counter past all `s_<n>` UIDs present in [nodes] (and
+  /// their nested branches) so newly created blocks never collide after reload.
+  static void seedUidFromNodes(Iterable<StepNode> nodes) {
+    for (final node in nodes) {
+      final match = _uidSeqRe.firstMatch(node.uid);
+      if (match != null) {
+        final n = int.tryParse(match.group(1)!);
+        if (n != null && n > _uidSeq) {
+          _uidSeq = n;
+        }
+      }
+      for (final branch in node.branches) {
+        seedUidFromNodes(branch);
+      }
+    }
   }
 
   static void resetUidCounterForTesting() {
@@ -303,13 +321,6 @@ class TreeOps {
       }
     }
     return total;
-  }
-
-  static String formatSafeTerm(Object? t, {bool parenthesize = false}) {
-    if (t == null) return '?';
-    if (t is SafeTerm) return t.format(parenthesize: parenthesize);
-    final parsed = SafeTerm.fromJson(t);
-    return parsed?.format(parenthesize: parenthesize) ?? t.toString();
   }
 
   static SafeTerm? parseSimpleExpr(String input) => SafeTerm.tryParse(input);

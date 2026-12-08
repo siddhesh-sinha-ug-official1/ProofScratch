@@ -79,6 +79,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
     final displayErr = ownErr ?? otherErr;
     final isCrossBranchErr = ownErr == null && otherErr != null;
     final isLevelSolved = eval != null && eval.solved && eval.kernelVerified;
+    final isLeanSolved = eval?.leanSolved == true;
     final collapseEmptySolvedState = isLevelSolved &&
         inspected == null &&
         vm.evalError == null &&
@@ -97,9 +98,13 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
     final sharedTarget = lv.allowAtHyp ? vm.rewriteTarget : '';
     final sharedOcc = lv.allowOcc ? vm.rewriteOcc : 0;
 
+    final goalBadge = snap.goals.isEmpty
+        ? '0 goals'
+        : (snap.goals.length > 1 ? '${snap.goals.length} goals' : null);
+
     return Container(
       decoration: const BoxDecoration(
-        color: Colors.white,
+        color: ScratchPalette.panelBg,
         border: Border(left: BorderSide(color: ScratchPalette.borderLight)),
       ),
       child: Column(
@@ -107,59 +112,60 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
           if (vm.isEvaluating)
             const LinearProgressIndicator(
               minHeight: 2.5,
-              color: ScratchPalette.motionFill,
-              backgroundColor: Color(0xFFE2E8F0),
+              color: ScratchPalette.brandInk,
+              backgroundColor: ScratchPalette.surfaceMuted,
             ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               children: [
                 if (lv.subtitle.isNotEmpty) ...[
                   Text(
                     lv.subtitle,
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.2,
                       fontWeight: FontWeight.w600,
                       color: ScratchPalette.inkDark,
-                      height: 1.35,
+                      height: 1.4,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                 ],
                 if (inspected != null) ...[
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEEF2FF),
-                      borderRadius: BorderRadius.circular(10),
+                      color: ScratchPalette.brandInk.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(9),
                       border: Border.all(
-                        color: ScratchPalette.logicFill.withValues(alpha: 0.4),
+                        color: ScratchPalette.brandInk.withValues(alpha: 0.35),
                       ),
                     ),
                     child: Row(
                       children: [
                         const Icon(
                           Icons.history_rounded,
-                          size: 17,
-                          color: ScratchPalette.logicFill,
+                          size: 16,
+                          color: ScratchPalette.brandInk,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Time-Travel: state after "${inspected.leanLine}"',
+                            'Inspecting step #${inspected.stepIndex + 1}: "${inspected.leanLine}"',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: ScratchPalette.logicBorder,
+                              fontWeight: FontWeight.w700,
+                              color: ScratchPalette.brandInk,
                             ),
                           ),
                         ),
                         TextButton(
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
                           ),
                           onPressed: () => vm.selectStep(null),
                           child: const Text('Live'),
@@ -167,17 +173,17 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                 ],
                 if (isLevelSolved) ...[
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: ScratchPalette.successBg,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: ScratchPalette.successBorder,
-                        width: 1.8,
+                        width: 1.4,
                       ),
                     ),
                     child: Column(
@@ -186,32 +192,32 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                         const Row(
                           children: [
                             Icon(
-                              Icons.verified_rounded,
-                              size: 24,
+                              Icons.check_circle_rounded,
+                              size: 22,
                               color: ScratchPalette.finishFill,
                             ),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Level Proved!',
+                                'Level Proved',
                                 style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w900,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
                                   color: ScratchPalette.successInk,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         const Text(
-                          'Verified by the real Lean 4 kernel (0 goals remaining, 0 sorry).',
+                          'All goals closed.',
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 12.8,
                             color: ScratchPalette.successInk,
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton.icon(
@@ -219,39 +225,39 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                               backgroundColor: ScratchPalette.finishFill,
                             ),
                             onPressed: () => unawaited(vm.openNextLevel()),
-                            icon: const Icon(
-                              Icons.arrow_forward_rounded,
-                              size: 18,
+                            icon: Icon(
+                              vm.isLastLevelInWorld
+                                  ? Icons.map_outlined
+                                  : Icons.arrow_forward_rounded,
+                              size: 17,
                             ),
-                            label: const Text(
-                              'Next Level',
-                              style: TextStyle(fontWeight: FontWeight.w800),
+                            label: Text(
+                              vm.isLastLevelInWorld
+                                  ? 'Back to World Map'
+                                  : 'Next Level',
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                 ],
                 if (eval?.masteryNudge != null &&
                     eval!.masteryNudge!.trim().isNotEmpty) ...[
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(11),
                     decoration: BoxDecoration(
                       color: ScratchPalette.warnBg,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: ScratchPalette.warnBorder,
-                        width: 1.5,
-                      ),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: ScratchPalette.warnBorder),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Icon(
                           Icons.lightbulb_outline_rounded,
-                          size: 19,
+                          size: 17,
                           color: ScratchPalette.warnInk,
                         ),
                         const SizedBox(width: 8),
@@ -259,9 +265,10 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                           child: Text(
                             eval.masteryNudge!,
                             style: const TextStyle(
-                              fontSize: 12.8,
-                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
                               color: ScratchPalette.warnInk,
+                              height: 1.4,
                             ),
                           ),
                         ),
@@ -270,27 +277,26 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                if (lv.unlockBanner.isNotEmpty) ...[
+                if (lv.unlockBanner.isNotEmpty &&
+                    !isLevelSolved &&
+                    !isLeanSolved) ...[
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                     decoration: BoxDecoration(
-                      color: ScratchPalette.motionFill.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color:
-                            ScratchPalette.motionFill.withValues(alpha: 0.25),
-                      ),
+                      color: ScratchPalette.surfaceMuted,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: ScratchPalette.borderLight),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Padding(
-                          padding: EdgeInsets.only(top: 1, right: 6),
+                          padding: EdgeInsets.only(top: 1, right: 7),
                           child: Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 16,
-                            color: ScratchPalette.motionFill,
+                            Icons.bookmark_outline_rounded,
+                            size: 15,
+                            color: ScratchPalette.brandInk,
                           ),
                         ),
                         Expanded(
@@ -298,8 +304,9 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                             lv.unlockBanner,
                             style: const TextStyle(
                               fontSize: 12.2,
-                              fontWeight: FontWeight.w700,
-                              color: ScratchPalette.motionBorder,
+                              fontWeight: FontWeight.w600,
+                              color: ScratchPalette.inkDark,
+                              height: 1.35,
                             ),
                           ),
                         ),
@@ -312,8 +319,8 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFAFBFD),
-                      borderRadius: BorderRadius.circular(12),
+                      color: ScratchPalette.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: ScratchPalette.borderLight),
                     ),
                     child: const Row(
@@ -321,13 +328,13 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                       children: [
                         Icon(
                           Icons.history_rounded,
-                          size: 17,
+                          size: 16,
                           color: ScratchPalette.inkMuted,
                         ),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'All goals closed. Click any block on the canvas to time-travel and inspect intermediate Lean states.',
+                            'Click any block on the canvas to inspect intermediate proof states.',
                             style: TextStyle(
                               fontSize: 12.4,
                               color: ScratchPalette.inkMuted,
@@ -346,9 +353,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                         : (branch != null && vm.focusedBranchKey.isNotEmpty
                             ? 'CURRENT GOAL · ${branch.label.toUpperCase()}'
                             : 'CURRENT GOAL'),
-                    badge: snap.goals.length > 1
-                        ? '${snap.goals.length} goals'
-                        : (eval?.leanSolved == true ? '0 goals ✓' : null),
+                    badge: goalBadge,
                     currentGoal: currentGoal,
                     previousGoal: inspected == null ? branch?.prevGoal : null,
                     extraGoals: extraGoals,
@@ -356,7 +361,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                     canQuickConstructor: canQuickConstructor,
                   ),
                   if (vm.evalError != null) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     StateErrorBanner(
                       title: vm.evalError!,
                       detail: '',
@@ -365,7 +370,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                           : () => unawaited(vm.retryLastEvaluation()),
                     ),
                   ] else if (displayErr != null) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     StateErrorBanner(
                       title: isCrossBranchErr
                           ? 'Error in another branch (${eval?.branches[displayErr.branchKey]?.label ?? displayErr.branchKey}): ${displayErr.friendly}'
@@ -373,9 +378,15 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                       detail: displayErr.leanMessage,
                     ),
                   ],
-                  const SizedBox(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 14),
+                    child: Divider(),
+                  ),
                   ObjectsStateCard(objects: snap.objects),
-                  const SizedBox(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 14),
+                    child: Divider(),
+                  ),
                   AssumptionsStateCard(
                     vm: vm,
                     level: lv,
@@ -384,15 +395,28 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                     sharedTarget: sharedTarget,
                     sharedOcc: sharedOcc,
                   ),
-                  const SizedBox(height: 12),
-                  if (lv.hint.isNotEmpty)
-                    Card(
-                      color: ScratchPalette.warnBg,
+                  if (lv.hint.isNotEmpty) ...[
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 14),
+                      child: Divider(),
+                    ),
+                    Material(
+                      color: _showHint
+                          ? ScratchPalette.warnBg
+                          : ScratchPalette.surfaceMuted,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(
+                          color: _showHint
+                              ? ScratchPalette.warnBorder
+                              : ScratchPalette.borderLight,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
                         onTap: () => setState(() => _showHint = !_showHint),
                         child: Padding(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.all(11),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -400,17 +424,26 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                                 children: [
                                   const Icon(
                                     Icons.lightbulb_outline_rounded,
-                                    size: 18,
+                                    size: 16,
                                     color: ScratchPalette.warnInk,
                                   ),
                                   const SizedBox(width: 6),
-                                  Text(
-                                    _showHint ? 'Hide Hint' : 'Need a Hint?',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13,
-                                      color: ScratchPalette.warnInk,
+                                  Expanded(
+                                    child: Text(
+                                      _showHint ? 'Hide Hint' : 'Need a Hint?',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12.8,
+                                        color: ScratchPalette.warnInk,
+                                      ),
                                     ),
+                                  ),
+                                  Icon(
+                                    _showHint
+                                        ? Icons.expand_less_rounded
+                                        : Icons.expand_more_rounded,
+                                    size: 18,
+                                    color: ScratchPalette.warnInk,
                                   ),
                                 ],
                               ),
@@ -419,7 +452,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                                 SelectableText(
                                   lv.hint,
                                   style: const TextStyle(
-                                    fontSize: 12.8,
+                                    fontSize: 12.6,
                                     color: ScratchPalette.warnInk,
                                     height: 1.45,
                                   ),
@@ -430,6 +463,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                         ),
                       ),
                     ),
+                  ],
                 ],
               ],
             ),

@@ -33,55 +33,85 @@ class GoalStateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final diff = currentGoal != null
+        ? computeGoalDiff(current: currentGoal!, previous: previousGoal)
+        : null;
+    final showSimplified = diff != null && diff.wasPureSimplification;
+
     return StateCard(
       title: title,
-      accent: ScratchPalette.motionFill,
+      accent: ScratchPalette.brandInk,
       badge: badge,
+      trailing: showSimplified
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: ScratchPalette.warnBg,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: ScratchPalette.warnBorder),
+              ),
+              child: const Text(
+                'Simplified',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: ScratchPalette.warnInk,
+                ),
+              ),
+            )
+          : null,
       child: currentGoal != null
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '⊢ ',
-                        style: mathMonoStyle.copyWith(
-                          fontSize: 16,
-                          color: ScratchPalette.motionFill,
-                          fontWeight: FontWeight.w900,
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: ScratchPalette.surfaceMuted,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: ScratchPalette.borderLight),
+                  ),
+                  child: SelectableText.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '⊢ ',
+                          style: mathMonoBoldStyle.copyWith(
+                            fontSize: 15.5,
+                            color: ScratchPalette.brandInk,
+                          ),
                         ),
-                      ),
-                      ...buildGoalDiffSpans(
-                        current: currentGoal!,
-                        previous: previousGoal,
-                        baseStyle: mathMonoStyle.copyWith(
-                          fontSize: 15.5,
-                          color: ScratchPalette.inkDark,
-                          height: 1.4,
+                        ...buildGoalDiffSpans(
+                          current: currentGoal!,
+                          previous: previousGoal,
+                          baseStyle: mathMonoStyle.copyWith(
+                            fontSize: 15,
+                            color: ScratchPalette.inkDark,
+                            height: 1.45,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 if (extraGoals.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  const Divider(height: 1),
-                  const SizedBox(height: 6),
                   for (var i = 0; i < extraGoals.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: SelectableText(
                         'Goal ${i + 2}: ⊢ ${extraGoals[i]}',
                         style: mathMonoStyle.copyWith(
-                          fontSize: 12.5,
+                          fontSize: 12.2,
                           color: ScratchPalette.inkMuted,
                         ),
                       ),
                     ),
                 ],
                 if (canQuickIntro || canQuickConstructor) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -90,6 +120,7 @@ class GoalStateCard extends StatelessWidget {
                         ScratchChipButton(
                           label: 'intro (auto)',
                           color: ScratchPalette.logicFill,
+                          borderColor: ScratchPalette.logicBorder,
                           onTap: () => unawaited(
                             vm.appendBlock(
                               StepNode(
@@ -103,6 +134,7 @@ class GoalStateCard extends StatelessWidget {
                         ScratchChipButton(
                           label: 'constructor',
                           color: ScratchPalette.orangeFill,
+                          borderColor: ScratchPalette.orangeBorder,
                           onTap: () => unawaited(
                             vm.appendBlock(
                               StepNode(
@@ -119,10 +151,10 @@ class GoalStateCard extends StatelessWidget {
               ],
             )
           : const Text(
-              'All goals in this branch are proved! ✓',
+              'All goals in this branch are proved.',
               style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
                 color: ScratchPalette.successInk,
               ),
             ),
@@ -145,7 +177,7 @@ class ObjectsStateCard extends StatelessWidget {
               'None in scope',
               style: TextStyle(
                 fontSize: 12.5,
-                color: ScratchPalette.inkMuted,
+                color: ScratchPalette.inkSubtle,
               ),
             )
           : Wrap(
@@ -159,11 +191,9 @@ class ObjectsStateCard extends StatelessWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF0F9FF),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: ScratchPalette.cyanFill.withValues(alpha: 0.35),
-                      ),
+                      color: ScratchPalette.surfaceMuted,
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(color: ScratchPalette.borderLight),
                     ),
                     child: SelectableText(
                       '${obj.name} : ${obj.type}',
@@ -207,130 +237,204 @@ class AssumptionsStateCard extends StatelessWidget {
               'No assumptions yet',
               style: TextStyle(
                 fontSize: 12.5,
-                color: ScratchPalette.inkMuted,
+                color: ScratchPalette.inkSubtle,
               ),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final h in assumptions)
+                for (var i = 0; i < assumptions.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10),
+                      child: Divider(),
+                    ),
                   Builder(
                     builder: (_) {
+                      final h = assumptions[i];
                       final chipTarget =
                           sharedTarget == h.name ? '' : sharedTarget;
                       final occTag = sharedOcc > 0 ? ' #$sharedOcc' : '';
                       final atTag = chipTarget.isEmpty ? '' : ' at $chipTarget';
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0FDFA),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: ScratchPalette.assumptionFill
-                                .withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SelectableText(
-                              '${h.name} : ${h.prop}',
-                              style: mathMonoStyle.copyWith(
-                                fontSize: 12.5,
-                                color: ScratchPalette.inkDark,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SelectableText.rich(
+                            TextSpan(
                               children: [
-                                if (tactics.contains('rw'))
-                                  ScratchChipButton(
-                                    label: 'rw [${h.name}]$occTag$atTag',
-                                    color: ScratchPalette.assumptionFill,
-                                    onTap: () => unawaited(
-                                      vm.appendBlock(
-                                        StepNode(
-                                          uid: TreeOps.nextUid(),
-                                          kind: 'rw',
-                                          rule: h.name,
-                                          target: chipTarget,
-                                          occ: sharedOcc,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                if (tactics.contains('rw') &&
-                                    level.allowReverse)
-                                  ScratchChipButton(
-                                    label: 'rw [← ${h.name}]$occTag$atTag',
+                                TextSpan(
+                                  text: h.name,
+                                  style: mathMonoBoldStyle.copyWith(
+                                    fontSize: 12.5,
                                     color: ScratchPalette.assumptionBorder,
-                                    onTap: () => unawaited(
-                                      vm.appendBlock(
-                                        StepNode(
-                                          uid: TreeOps.nextUid(),
-                                          kind: 'rw',
-                                          rule: h.name,
-                                          rev: true,
-                                          target: chipTarget,
-                                          occ: sharedOcc,
-                                        ),
-                                      ),
-                                    ),
                                   ),
-                                if (tactics.contains('apply'))
-                                  ScratchChipButton(
-                                    label: 'apply ${h.name}',
-                                    color: ScratchPalette.logicFill,
-                                    onTap: () => unawaited(
-                                      vm.appendBlock(
-                                        StepNode(
-                                          uid: TreeOps.nextUid(),
-                                          kind: 'apply',
-                                          expr: SafeAtom(h.name),
-                                        ),
-                                      ),
-                                    ),
+                                ),
+                                TextSpan(
+                                  text: ' : ${h.prop}',
+                                  style: mathMonoStyle.copyWith(
+                                    fontSize: 12.5,
+                                    color: ScratchPalette.inkDark,
                                   ),
-                                if (tactics.contains('exact'))
-                                  ScratchChipButton(
-                                    label: 'exact ${h.name}',
-                                    color: ScratchPalette.finishFill,
-                                    onTap: () => unawaited(
-                                      vm.appendBlock(
-                                        StepNode(
-                                          uid: TreeOps.nextUid(),
-                                          kind: 'exact',
-                                          expr: SafeAtom(h.name),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                if (tactics.contains('cases'))
-                                  ScratchChipButton(
-                                    label: 'cases ${h.name}',
-                                    color: ScratchPalette.purpleFill,
-                                    onTap: () => unawaited(
-                                      vm.appendBlock(
-                                        StepNode(
-                                          uid: TreeOps.nextUid(),
-                                          kind: 'cases',
-                                          target: h.name,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                ),
                               ],
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 7),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (tactics.contains('rw'))
+                                _AssumptionActionChip(
+                                  label: 'rw$occTag$atTag',
+                                  semanticLabel: 'rw ${h.name}$occTag$atTag',
+                                  accent: ScratchPalette.assumptionFill,
+                                  onTap: () => unawaited(
+                                    vm.appendBlock(
+                                      StepNode(
+                                        uid: TreeOps.nextUid(),
+                                        kind: 'rw',
+                                        rule: h.name,
+                                        target: chipTarget,
+                                        occ: sharedOcc,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (tactics.contains('rw') && level.allowReverse)
+                                _AssumptionActionChip(
+                                  label: '← rw$occTag$atTag',
+                                  semanticLabel:
+                                      'rw reverse ${h.name}$occTag$atTag',
+                                  accent: ScratchPalette.assumptionBorder,
+                                  onTap: () => unawaited(
+                                    vm.appendBlock(
+                                      StepNode(
+                                        uid: TreeOps.nextUid(),
+                                        kind: 'rw',
+                                        rule: h.name,
+                                        rev: true,
+                                        target: chipTarget,
+                                        occ: sharedOcc,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (tactics.contains('apply'))
+                                _AssumptionActionChip(
+                                  label: 'apply',
+                                  semanticLabel: 'apply ${h.name}',
+                                  accent: ScratchPalette.logicFill,
+                                  onTap: () => unawaited(
+                                    vm.appendBlock(
+                                      StepNode(
+                                        uid: TreeOps.nextUid(),
+                                        kind: 'apply',
+                                        expr: SafeAtom(h.name),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (tactics.contains('exact'))
+                                _AssumptionActionChip(
+                                  label: 'exact',
+                                  semanticLabel: 'exact ${h.name}',
+                                  accent: ScratchPalette.finishFill,
+                                  onTap: () => unawaited(
+                                    vm.appendBlock(
+                                      StepNode(
+                                        uid: TreeOps.nextUid(),
+                                        kind: 'exact',
+                                        expr: SafeAtom(h.name),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (tactics.contains('cases'))
+                                _AssumptionActionChip(
+                                  label: 'cases',
+                                  semanticLabel: 'cases ${h.name}',
+                                  accent: ScratchPalette.purpleFill,
+                                  onTap: () => unawaited(
+                                    vm.appendBlock(
+                                      StepNode(
+                                        uid: TreeOps.nextUid(),
+                                        kind: 'cases',
+                                        target: h.name,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       );
                     },
                   ),
+                ],
               ],
             ),
+    );
+  }
+}
+
+class _AssumptionActionChip extends StatelessWidget {
+  const _AssumptionActionChip({
+    required this.label,
+    required this.semanticLabel,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: Material(
+        color: ScratchPalette.panelBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(7),
+          side: const BorderSide(color: ScratchPalette.borderStrong),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: ScratchPalette.surfaceMuted,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 30),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: accent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: mathMonoBoldStyle.copyWith(
+                      fontSize: 11.5,
+                      color: ScratchPalette.inkDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -353,7 +457,7 @@ class StateErrorBanner extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: ScratchPalette.errorBg,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: ScratchPalette.errorBorder),
       ),
       child: Column(
@@ -364,7 +468,7 @@ class StateErrorBanner extends StatelessWidget {
             children: [
               const Icon(
                 Icons.error_outline_rounded,
-                size: 17,
+                size: 16,
                 color: ScratchPalette.errorInk,
               ),
               const SizedBox(width: 6),
@@ -372,9 +476,10 @@ class StateErrorBanner extends StatelessWidget {
                 child: SelectableText(
                   title,
                   style: const TextStyle(
-                    fontSize: 12.8,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 12.6,
+                    fontWeight: FontWeight.w700,
                     color: ScratchPalette.errorInk,
+                    height: 1.35,
                   ),
                 ),
               ),
@@ -385,8 +490,8 @@ class StateErrorBanner extends StatelessWidget {
             SelectableText(
               detail,
               style: mathMonoStyle.copyWith(
-                fontSize: 11,
-                color: ScratchPalette.errorInk.withValues(alpha: 0.85),
+                fontSize: 11.2,
+                color: ScratchPalette.errorInk.withValues(alpha: 0.88),
               ),
             ),
           ],
@@ -397,6 +502,7 @@ class StateErrorBanner extends StatelessWidget {
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: ScratchPalette.errorInk,
+                  backgroundColor: ScratchPalette.panelBg,
                   side: const BorderSide(color: ScratchPalette.errorBorder),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -412,6 +518,7 @@ class StateErrorBanner extends StatelessWidget {
   }
 }
 
+/// Flat editorial state section separated by hairlines in [StatePanelWidget].
 class StateCard extends StatelessWidget {
   const StateCard({
     super.key,
@@ -419,70 +526,67 @@ class StateCard extends StatelessWidget {
     required this.accent,
     required this.child,
     this.badge,
+    this.trailing,
   });
 
   final String title;
   final Color accent;
   final Widget child;
   final String? badge;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAFBFD),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: ScratchPalette.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration:
-                    BoxDecoration(color: accent, shape: BoxShape.circle),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 7.5,
+              height: 7.5,
+              decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.55,
+                  color: ScratchPalette.inkSubtle,
+                ),
               ),
-              const SizedBox(width: 6),
-              Expanded(
+            ),
+            if (trailing != null) ...[
+              trailing!,
+              if (badge != null) const SizedBox(width: 6),
+            ],
+            if (badge != null)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 7,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: ScratchPalette.surfaceMuted,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: ScratchPalette.borderLight),
+                ),
                 child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
+                  badge!,
+                  style: mathMonoBoldStyle.copyWith(
+                    fontSize: 10.5,
                     color: ScratchPalette.inkMuted,
                   ),
                 ),
               ),
-              if (badge != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badge!,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: accent,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          child,
-        ],
-      ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        child,
+      ],
     );
   }
 }

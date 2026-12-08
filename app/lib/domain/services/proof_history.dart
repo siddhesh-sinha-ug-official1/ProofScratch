@@ -5,11 +5,13 @@ class ProofHistoryEntry {
     required this.steps,
     required this.focusedBranchKey,
     required this.focusedStepKey,
+    this.expandedSolvedBranches = const <String>{},
   });
 
   final List<StepNode> steps;
   final String focusedBranchKey;
   final String? focusedStepKey;
+  final Set<String> expandedSolvedBranches;
 }
 
 /// Bounded immutable Undo/Redo stack for Scratch proof editing.

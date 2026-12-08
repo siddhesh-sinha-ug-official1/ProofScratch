@@ -29,19 +29,32 @@ class BranchAritySync {
     List<StepNode> Function(List<StepNode>, String) walk,
   ) {
     final snap = res.stepSnapshots[stepKey];
-    if (snap != null) {
+    final hasStepError = res.errors.any((e) => e.stepKey == stepKey);
+    if (snap != null && !hasStepError) {
       if (snap.childBranchKeys.isEmpty && node.kind == 'cases') {
-        return node.branches.isEmpty ? node : node.copyWith(branches: const []);
+        final allEmpty = node.branches.every((b) => b.isEmpty);
+        if (allEmpty) {
+          return node.branches.isEmpty
+              ? node
+              : node.copyWith(branches: const []);
+        }
       }
       if (snap.childBranchKeys.isNotEmpty) {
         final targetLen = snap.childBranchKeys.length;
-        final padded = List<List<StepNode>>.generate(
-          targetLen,
+        // Preserve any non-empty existing child branches so transient edits
+        // or temporary arity shrinks never wipe nested user work.
+        var keepLen = node.branches.length;
+        while (keepLen > targetLen && node.branches[keepLen - 1].isEmpty) {
+          keepLen--;
+        }
+        final finalLen = keepLen > targetLen ? keepLen : targetLen;
+        final synced = List<List<StepNode>>.generate(
+          finalLen,
           (b) => b < node.branches.length
               ? walk(node.branches[b], TreeOps.joinBranchKey(stepKey, b))
-              : const [],
+              : const <StepNode>[],
         );
-        return node.copyWith(branches: padded);
+        return node.copyWith(branches: synced);
       }
     }
     if (node.branches.isNotEmpty) {

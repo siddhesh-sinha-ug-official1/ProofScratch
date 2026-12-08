@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/app_config.dart';
 import '../../domain/models/backend_config.dart';
 import '../../domain/models/game_models.dart';
 import '../../domain/models/step_node.dart';
@@ -12,13 +14,13 @@ class RemoteHttpBackend implements ProofBackend {
   RemoteHttpBackend({
     required String baseUrl,
     http.Client? client,
-    http.Client Function()? evalClientFactory,
     List<Duration>? healthRetryDelays,
+    @visibleForTesting Duration evalTimeout = const Duration(seconds: 12),
   })  : _baseUrl = normalizeBaseUrl(baseUrl),
         _client = client ?? http.Client(),
         _ownsClient = client == null,
-        _evalClientFactory = evalClientFactory,
-        _healthRetryDelays = healthRetryDelays ?? _defaultHealthRetryDelays;
+        _healthRetryDelays = healthRetryDelays ?? _defaultHealthRetryDelays,
+        _evalTimeout = evalTimeout;
 
   static const List<Duration> _defaultHealthRetryDelays = <Duration>[
     Duration(milliseconds: 800),
@@ -26,33 +28,107 @@ class RemoteHttpBackend implements ProofBackend {
     Duration(milliseconds: 2500),
   ];
 
+  static const Set<String> _disallowedBareSchemes = <String>{
+    'http',
+    'https',
+    'ws',
+    'wss',
+    'ftp',
+    'ftps',
+    'file',
+    'javascript',
+    'vbscript',
+    'data',
+    'mailto',
+    'blob',
+    'about',
+    'tel',
+    'ssh',
+    'git',
+    'chrome',
+    'chrome-extension',
+    'edge',
+    'content',
+    'intent',
+    'view-source',
+    'urn',
+  };
+
+  static final RegExp _digitsOnlyRe = RegExp(r'^\d+$');
+  static final RegExp _ipv4CandidateRe = RegExp(r'^[0-9.]+$');
+
   final String _baseUrl;
   final http.Client _client;
   final bool _ownsClient;
-  final http.Client Function()? _evalClientFactory;
   final List<Duration> _healthRetryDelays;
-  http.Client? _activeEvalClient;
+  final Duration _evalTimeout;
 
-  static final RegExp _rfc1918Re = RegExp(
-    r'^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$',
-  );
+  bool _disposed = false;
+  final Completer<void> _disposeCompleter = Completer<void>();
+  Completer<void>? _activeEvalAbort;
+  int _evalSeq = 0;
 
-  static bool isLoopbackOrLanHost(String host) {
-    final lower = host.toLowerCase();
-    if (lower == 'localhost' ||
-        lower == '127.0.0.1' ||
-        lower == '::1' ||
-        lower == '10.0.2.2' ||
-        lower.endsWith('.local')) {
+  static bool _isPrivateOrLinkLocalIpv4(List<int> v4) {
+    if (v4.length != 4) return false;
+    final a = v4[0];
+    final b = v4[1];
+    if (a == 127) return true; // 127.0.0.0/8 loopback
+    if (a == 10) return true; // 10.0.0.0/8 RFC 1918
+    if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC 1918
+    if (a == 192 && b == 168) return true; // 192.168.0.0/16 RFC 1918
+    if (a == 169 && b == 254) return true; // 169.254.0.0/16 link-local
+    return false;
+  }
+
+  static bool isLoopbackOrLanHost(String rawHost) {
+    var host = rawHost.trim().toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
+      host = host.substring(1, host.length - 1);
+    }
+    final zoneIdx = host.indexOf('%');
+    if (zoneIdx >= 0) host = host.substring(0, zoneIdx);
+    if (host.isEmpty) return false;
+
+    if (isLoopbackHost(host) || host.endsWith('.local')) {
       return true;
     }
-    return _rfc1918Re.hasMatch(lower);
+
+    final v4 = parseStrictIpv4(host);
+    if (v4 != null) {
+      return _isPrivateOrLinkLocalIpv4(v4);
+    }
+
+    if (host.contains(':')) {
+      try {
+        final bytes = Uri.parseIPv6Address(host);
+        // ULA fc00::/7
+        if ((bytes[0] & 0xfe) == 0xfc) return true;
+        // Link-local fe80::/10
+        if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) return true;
+        // IPv4-mapped ::ffff:a.b.c.d
+        var isV4Mapped = true;
+        for (var i = 0; i < 10; i++) {
+          if (bytes[i] != 0) {
+            isV4Mapped = false;
+            break;
+          }
+        }
+        if (isV4Mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+          return _isPrivateOrLinkLocalIpv4(bytes.sublist(12, 16));
+        }
+      } on FormatException {
+        return false;
+      }
+    }
+
+    return false;
   }
 
   /// Normalizes and validates a remote ProofScratch server URL:
   /// - Empty input defaults to `http://127.0.0.1:4317`.
   /// - Scheme-less loopback/LAN hosts default to `http://`; public domains default to `https://`.
-  /// - Non-`http`/`https` schemes and explicit cleartext `http://` on public non-LAN domains throw [FormatException].
+  /// - Bare colon schemes without `://`, invalid IPv4 octets, non-`http`/`https`
+  ///   schemes, and explicit cleartext `http://` on public non-LAN domains throw [FormatException].
   static String normalizeBaseUrl(String raw) {
     var trimmed = raw.trim();
     if (trimmed.isEmpty) return 'http://127.0.0.1:4317';
@@ -63,9 +139,41 @@ class RemoteHttpBackend implements ProofBackend {
       final String hostPart;
       if (authority.startsWith('[')) {
         final closeBracket = authority.indexOf(']');
-        hostPart = closeBracket > 1 ? authority.substring(1, closeBracket) : '';
+        if (closeBracket <= 1) {
+          throw FormatException('Invalid IPv6 server URL: "$raw"');
+        }
+        hostPart = authority.substring(1, closeBracket);
+        final rest = authority.substring(closeBracket + 1);
+        if (rest.isNotEmpty) {
+          if (!rest.startsWith(':')) {
+            throw FormatException('Invalid server URL: "$raw"');
+          }
+          final portPart = rest.substring(1);
+          final port =
+              _digitsOnlyRe.hasMatch(portPart) ? int.tryParse(portPart) : null;
+          if (port == null || port < 1 || port > 65535) {
+            throw FormatException('Invalid port in server URL: "$raw"');
+          }
+        }
       } else {
-        hostPart = authority.split(':').first;
+        final colonIdx = authority.indexOf(':');
+        if (colonIdx >= 0) {
+          hostPart = authority.substring(0, colonIdx);
+          final portPart = authority.substring(colonIdx + 1);
+          if (hostPart.isEmpty ||
+              _disallowedBareSchemes.contains(hostPart.toLowerCase())) {
+            throw FormatException(
+              'Invalid server URL "$raw" (use http:// or https://).',
+            );
+          }
+          final port =
+              _digitsOnlyRe.hasMatch(portPart) ? int.tryParse(portPart) : null;
+          if (port == null || port < 1 || port > 65535) {
+            throw FormatException('Invalid server URL: "$raw"');
+          }
+        } else {
+          hostPart = authority;
+        }
       }
       final scheme = isLoopbackOrLanHost(hostPart) ? 'http' : 'https';
       trimmed = '$scheme://$trimmed';
@@ -83,7 +191,17 @@ class RemoteHttpBackend implements ProofBackend {
     final scheme = parsed.scheme.toLowerCase();
     if (scheme != 'http' && scheme != 'https') {
       throw FormatException(
-          'Unsupported URL scheme "$scheme" (use http or https).');
+        'Unsupported URL scheme "$scheme" (use http or https).',
+      );
+    }
+    if (parsed.hasPort && (parsed.port < 1 || parsed.port > 65535)) {
+      throw FormatException('Invalid port in server URL: "$raw"');
+    }
+    if (_ipv4CandidateRe.hasMatch(parsed.host) &&
+        parseStrictIpv4(parsed.host) == null) {
+      throw FormatException(
+        'Invalid IPv4 address "${parsed.host}" in server URL: "$raw"',
+      );
     }
     if (hadExplicitScheme &&
         scheme == 'http' &&
@@ -103,11 +221,12 @@ class RemoteHttpBackend implements ProofBackend {
 
   Map<String, dynamic> _decodeJsonObject(http.Response resp) {
     try {
-      final decoded = jsonDecode(resp.body);
+      final text = utf8.decode(resp.bodyBytes);
+      final decoded = jsonDecode(text);
       if (decoded is Map<String, dynamic>) return decoded;
       throw FormatException('Expected JSON object, got ${decoded.runtimeType}');
     } catch (_) {
-      final snippet = resp.body.trim();
+      final snippet = utf8.decode(resp.bodyBytes, allowMalformed: true).trim();
       final preview =
           snippet.length > 100 ? '${snippet.substring(0, 100)}...' : snippet;
       throw Exception(
@@ -116,22 +235,115 @@ class RemoteHttpBackend implements ProofBackend {
     }
   }
 
+  bool _isNonRetryableClientError(http.ClientException e) {
+    if (_disposed || e is http.RequestAbortedException) return true;
+    final msg = e.message.toLowerCase();
+    if (msg.contains('client is already closed') ||
+        msg.contains('cors') ||
+        msg.contains('aborted')) {
+      return true;
+    }
+    if (kIsWeb &&
+        (msg.contains('failed to fetch') ||
+            msg.contains('xmlhttprequest') ||
+            msg.contains('networkerror') ||
+            msg.contains('load failed'))) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _waitRetryDelay(Duration delay) async {
+    if (_disposed) return false;
+    final timerDone = Completer<void>();
+    final timer = Timer(delay, () {
+      if (!timerDone.isCompleted) timerDone.complete();
+    });
+    await Future.any<void>([timerDone.future, _disposeCompleter.future]);
+    timer.cancel();
+    return !_disposed;
+  }
+
+  Future<http.Response> _sendAbortable(
+    http.AbortableRequest request, {
+    required Completer<void> abort,
+    required Duration timeout,
+  }) async {
+    var timedOut = false;
+    try {
+      return await (() async {
+        final streamed = await _client.send(request);
+        return http.Response.fromStream(streamed);
+      })()
+          .timeout(
+        timeout,
+        onTimeout: () {
+          timedOut = true;
+          if (!abort.isCompleted) abort.complete();
+          throw TimeoutException(
+            'Request to ${request.url} timed out after ${timeout.inSeconds}s.',
+          );
+        },
+      );
+    } on http.RequestAbortedException {
+      if (timedOut) {
+        throw TimeoutException(
+          'Request to ${request.url} timed out after ${timeout.inSeconds}s.',
+        );
+      }
+      rethrow;
+    }
+  }
+
   @override
   Future<BackendHealth> checkHealth() async {
     Object? lastErr;
     final totalAttempts = _healthRetryDelays.length + 1;
     for (var attempt = 0; attempt < totalAttempts; attempt++) {
+      if (_disposed) {
+        return const BackendHealth(
+          ok: false,
+          leanVersion: 'offline',
+          detail: 'Connection cancelled.',
+        );
+      }
+      final attemptAbort = Completer<void>();
+      unawaited(
+        _disposeCompleter.future.then((_) {
+          if (!attemptAbort.isCompleted) attemptAbort.complete();
+        }),
+      );
       try {
-        final resp = await _client.get(
+        final req = http.AbortableRequest(
+          'GET',
           _uri('/api/health'),
-          headers: const {'Accept': 'application/json'},
-        ).timeout(const Duration(seconds: 8));
+          abortTrigger: attemptAbort.future,
+        )..headers['Accept'] = 'application/json';
+        final resp = await _sendAbortable(
+          req,
+          abort: attemptAbort,
+          timeout: const Duration(seconds: 8),
+        );
+        if (_disposed) {
+          return const BackendHealth(
+            ok: false,
+            leanVersion: 'offline',
+            detail: 'Connection cancelled.',
+          );
+        }
         final retryableStatus = resp.statusCode == 502 ||
             resp.statusCode == 503 ||
             resp.statusCode == 504;
         if (retryableStatus && attempt < _healthRetryDelays.length) {
           lastErr = 'HTTP ${resp.statusCode}';
-          await Future<void>.delayed(_healthRetryDelays[attempt]);
+          final keepGoing = await _waitRetryDelay(_healthRetryDelays[attempt]);
+          if (!keepGoing) {
+            return const BackendHealth(
+              ok: false,
+              leanVersion: 'offline',
+              detail: 'Connection cancelled.',
+            );
+          }
           continue;
         }
         final body = _decodeJsonObject(resp);
@@ -154,34 +366,59 @@ class RemoteHttpBackend implements ProofBackend {
         );
       } on http.ClientException catch (e) {
         lastErr = e;
+        if (_isNonRetryableClientError(e)) break;
       } on TimeoutException catch (e) {
         lastErr = e;
+        if (_disposed) break;
       } catch (e) {
-        // Non-transient error (e.g., bad JSON / unexpected error) -> fail fast
         return BackendHealth(
           ok: false,
           leanVersion: 'offline',
-          detail: 'Health check failed for $_baseUrl: $e',
+          detail: 'Health check failed for $_baseUrl: ${formatUserError(e)}',
         );
       }
       if (attempt < _healthRetryDelays.length) {
-        await Future<void>.delayed(_healthRetryDelays[attempt]);
+        final keepGoing = await _waitRetryDelay(_healthRetryDelays[attempt]);
+        if (!keepGoing) break;
       }
     }
+    if (_disposed) {
+      return const BackendHealth(
+        ok: false,
+        leanVersion: 'offline',
+        detail: 'Connection cancelled.',
+      );
+    }
+    final errDetail = lastErr != null ? ' (${formatUserError(lastErr)})' : '';
     return BackendHealth(
       ok: false,
       leanVersion: 'offline',
       detail:
-          'Could not reach $_baseUrl. Make sure the server is running (start.ps1 / start.sh) or enter your host\'s LAN URL. ($lastErr)',
+          'Could not reach $_baseUrl. Make sure the server is running (start.ps1 / start.sh) or enter your host\'s LAN URL.$errDetail',
     );
   }
 
   @override
   Future<PacksResponse> fetchPacks() async {
-    final resp = await _client.get(
+    if (_disposed) {
+      throw StateError('RemoteHttpBackend has been disposed.');
+    }
+    final abort = Completer<void>();
+    unawaited(
+      _disposeCompleter.future.then((_) {
+        if (!abort.isCompleted) abort.complete();
+      }),
+    );
+    final req = http.AbortableRequest(
+      'GET',
       _uri('/api/packs'),
-      headers: const {'Accept': 'application/json'},
-    ).timeout(const Duration(seconds: 20));
+      abortTrigger: abort.future,
+    )..headers['Accept'] = 'application/json';
+    final resp = await _sendAbortable(
+      req,
+      abort: abort,
+      timeout: const Duration(seconds: 20),
+    );
     final body = _decodeJsonObject(resp);
     if (resp.statusCode != 200 || body['ok'] == false) {
       throw Exception(
@@ -199,32 +436,46 @@ class RemoteHttpBackend implements ProofBackend {
     required int levelId,
     required List<StepNode> steps,
   }) async {
-    final usePerEvalClient = _evalClientFactory != null || _ownsClient;
-    http.Client reqClient;
-    if (usePerEvalClient) {
-      _activeEvalClient?.close();
-      reqClient = _evalClientFactory?.call() ?? http.Client();
-      _activeEvalClient = reqClient;
-    } else {
-      reqClient = _client;
+    if (_disposed) {
+      throw StateError('RemoteHttpBackend has been disposed.');
     }
 
+    final seq = ++_evalSeq;
+    final prevAbort = _activeEvalAbort;
+    if (prevAbort != null && !prevAbort.isCompleted) {
+      prevAbort.complete();
+    }
+    final abort = Completer<void>();
+    _activeEvalAbort = abort;
+
     try {
-      final resp = await reqClient
-          .post(
-            _uri('/api/eval'),
-            headers: const {
-              'Content-Type': 'application/json; charset=UTF-8',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode({
-              'packId': packId,
-              'worldId': worldId,
-              'levelId': levelId,
-              'steps': steps.map((s) => s.toJson()).toList(),
-            }),
-          )
-          .timeout(const Duration(seconds: 12));
+      final req = http.AbortableRequest(
+        'POST',
+        _uri('/api/eval'),
+        abortTrigger: abort.future,
+      )
+        ..headers['Content-Type'] = 'application/json; charset=UTF-8'
+        ..headers['Accept'] = 'application/json'
+        ..bodyBytes = utf8.encode(
+          jsonEncode({
+            'packId': packId,
+            'worldId': worldId,
+            'levelId': levelId,
+            'steps': steps.map((s) => s.toJson()).toList(),
+          }),
+        );
+
+      final resp = await _sendAbortable(
+        req,
+        abort: abort,
+        timeout: _evalTimeout,
+      );
+      if (_disposed) {
+        throw StateError('RemoteHttpBackend has been disposed.');
+      }
+      if (seq != _evalSeq) {
+        throw const SupersededEvalException();
+      }
 
       final body = _decodeJsonObject(resp);
       if (resp.statusCode != 200 || body['ok'] == false) {
@@ -234,20 +485,30 @@ class RemoteHttpBackend implements ProofBackend {
         );
       }
       return EvalResponse.fromJson(body);
+    } on http.RequestAbortedException {
+      if (_disposed) {
+        throw StateError('RemoteHttpBackend has been disposed.');
+      }
+      throw const SupersededEvalException();
     } finally {
-      if (usePerEvalClient) {
-        if (identical(_activeEvalClient, reqClient)) {
-          _activeEvalClient = null;
-        }
-        reqClient.close();
+      if (identical(_activeEvalAbort, abort)) {
+        _activeEvalAbort = null;
       }
     }
   }
 
   @override
   Future<void> dispose() async {
-    _activeEvalClient?.close();
-    _activeEvalClient = null;
+    if (_disposed) return;
+    _disposed = true;
+    if (!_disposeCompleter.isCompleted) {
+      _disposeCompleter.complete();
+    }
+    final activeAbort = _activeEvalAbort;
+    _activeEvalAbort = null;
+    if (activeAbort != null && !activeAbort.isCompleted) {
+      activeAbort.complete();
+    }
     if (_ownsClient) {
       _client.close();
     }

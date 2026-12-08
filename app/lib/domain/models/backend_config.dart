@@ -18,6 +18,65 @@ String normalizeToolchainDirName(String raw) {
 String friendlyToolchainName(String raw) =>
     raw.trim().replaceAll('---', ':').replaceAll('--', '/');
 
+/// Parses a strict dotted-quad IPv4 literal (each octet 0..255, no leading zeros).
+List<int>? parseStrictIpv4(String host) {
+  final parts = host.split('.');
+  if (parts.length != 4) return null;
+  final octets = <int>[];
+  for (final part in parts) {
+    if (part.isEmpty || part.length > 3) return null;
+    if (part.length > 1 && part.startsWith('0')) return null;
+    final val = int.tryParse(part);
+    if (val == null || val < 0 || val > 255) return null;
+    octets.add(val);
+  }
+  return octets;
+}
+
+/// Returns `true` if [rawHost] is a loopback host (`localhost`, `*.localhost`,
+/// `127.0.0.0/8`, `::1`, expanded IPv6 loopback, or IPv4-mapped loopback).
+bool isLoopbackHost(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
+    host = host.substring(1, host.length - 1);
+  }
+  final zoneIdx = host.indexOf('%');
+  if (zoneIdx >= 0) host = host.substring(0, zoneIdx);
+  if (host.isEmpty) return false;
+
+  if (host == 'localhost' || host.endsWith('.localhost')) return true;
+
+  final v4 = parseStrictIpv4(host);
+  if (v4 != null) return v4[0] == 127;
+
+  if (host.contains(':')) {
+    try {
+      final bytes = Uri.parseIPv6Address(host);
+      var allZeroPrefix = true;
+      for (var i = 0; i < 15; i++) {
+        if (bytes[i] != 0) {
+          allZeroPrefix = false;
+          break;
+        }
+      }
+      if (allZeroPrefix && bytes[15] == 1) return true;
+      var isV4Mapped = true;
+      for (var i = 0; i < 10; i++) {
+        if (bytes[i] != 0) {
+          isV4Mapped = false;
+          break;
+        }
+      }
+      if (isV4Mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+        return bytes[12] == 127;
+      }
+    } on FormatException {
+      return false;
+    }
+  }
+  return false;
+}
+
 class LeanSetupConfig {
   const LeanSetupConfig({
     required this.mode,
@@ -36,8 +95,12 @@ class LeanSetupConfig {
   final bool manualRemoteOverride;
 
   bool get isLocalhostRemote {
-    final lower = remoteUrl.trim().toLowerCase();
-    return lower.contains('127.0.0.1') || lower.contains('localhost');
+    final raw = remoteUrl.trim();
+    if (raw.isEmpty) return false;
+    final candidate = raw.contains('://') ? raw : 'http://$raw';
+    final uri = Uri.tryParse(candidate);
+    if (uri == null || uri.host.isEmpty) return false;
+    return isLoopbackHost(uri.host);
   }
 
   LeanSetupConfig copyWith({

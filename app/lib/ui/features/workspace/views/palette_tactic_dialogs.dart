@@ -20,10 +20,11 @@ Future<void> openExactDialog(
     context: context,
     title: 'exact [term]',
     subtitle:
-        'Pick an assumption or build a proof expression that exactly matches the Goal.',
+        'Pick an assumption or build a proof expression that matches the Goal.',
     vm: vm,
-    initialValue:
-        snap.assumptions.isNotEmpty ? snap.assumptions.first.name : '',
+    hintText: snap.assumptions.isNotEmpty
+        ? 'e.g. ${snap.assumptions.first.name}'
+        : 'e.g. h or add_comm a b',
   );
   if (res == null || res.parsedExpr == null) return;
   await onSnap(
@@ -44,7 +45,7 @@ Future<void> openIntroDialog(
     context: context,
     title: 'intro [name]',
     subtitle:
-        'Leave blank to auto-name cleanly (e.g. x, ε, h), or type a custom variable name.',
+        'Leave blank to auto-name (e.g. x, ε, h), or enter a custom variable name.',
     vm: vm,
     hintText: 'Leave blank for auto-name',
     allowEmpty: true,
@@ -114,9 +115,9 @@ Future<void> openHaveDialog(
     context: context,
     title: 'have [name := proof term]',
     subtitle:
-        'Build a proof term to add as a new assumption (e.g. h a or add_comm a b — not a bare equation).',
+        'Build a proof term to add as a new assumption (e.g. h a or add_comm a b, not a bare equation).',
     vm: vm,
-    hintText: 'e.g. h a  or  mem_or_not_mem x A',
+    hintText: 'e.g. h a or mem_or_not_mem x A',
     showBinderNameField: true,
   );
   if (res == null || res.parsedExpr == null) return;
@@ -140,12 +141,12 @@ Future<void> openRwWithArgsDialog(
   final lv = vm.activeLevel;
   final res = await showTermInputDialog(
     context: context,
-    title: 'rw [$ruleId  args...]',
+    title: 'rw [$ruleId args...]',
     subtitle:
         'Pass space-separated arguments for $ruleId (wrap compound terms in parentheses, e.g. (b ^ d) a b).',
     statementBanner: statement.isNotEmpty ? '$ruleId : $statement' : null,
     vm: vm,
-    hintText: 'e.g. c  or  (a + b) c',
+    hintText: 'e.g. c or (a + b) c',
     multiArgMode: true,
     includeRules: false,
   );
@@ -171,10 +172,24 @@ Future<void> showRulePreviewDialog(
   required String subtitle,
   required String statement,
 }) {
+  final String directionHelp;
+  if (statement.contains('↔')) {
+    directionHelp =
+        '• Forward (→) replaces the left side of "↔" with the right side.\n'
+        '• Reverse (←) replaces the right side of "↔" with the left side.';
+  } else if (statement.contains('=')) {
+    directionHelp =
+        '• Forward (→) replaces the left side of "=" with the right side.\n'
+        '• Reverse (←) replaces the right side of "=" with the left side.';
+  } else {
+    directionHelp =
+        '• Use Forward (→) or Reverse (←) when rewriting with an equality or equivalence.';
+  }
+
   return showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
       content: SizedBox(
         width: 460,
         child: Column(
@@ -193,7 +208,7 @@ Future<void> showRulePreviewDialog(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
+                color: ScratchPalette.surfaceMuted,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: ScratchPalette.borderLight),
               ),
@@ -206,10 +221,13 @@ Future<void> showRulePreviewDialog(
               ),
             ),
             const SizedBox(height: 10),
-            const Text(
-              '• Forward (→) replaces the left side of "=" with the right side.\n'
-              '• Reverse (←) replaces the right side of "=" with the left side.',
-              style: TextStyle(fontSize: 12.5, color: ScratchPalette.inkMuted),
+            Text(
+              directionHelp,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: ScratchPalette.inkMuted,
+                height: 1.45,
+              ),
             ),
           ],
         ),
@@ -217,7 +235,7 @@ Future<void> showRulePreviewDialog(
       actions: [
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Got it'),
+          child: const Text('Close'),
         ),
       ],
     ),
@@ -237,7 +255,7 @@ Future<void> pickInductionTarget(
   final choices =
       natVars.isNotEmpty ? natVars : snap.objects.map((o) => o.name).toList();
   if (choices.isEmpty) {
-    onNotice('No variable in scope yet — try snapping intro first!');
+    onNotice('No variable in scope yet. Try adding intro first.');
     return;
   }
   if (choices.length == 1) {
@@ -298,7 +316,7 @@ Future<void> pickCasesTarget(
       ),
   ];
   if (choices.isEmpty) {
-    onNotice('No variable or assumption in scope yet — try intro first!');
+    onNotice('No variable or assumption in scope yet. Try adding intro first.');
     return;
   }
   final picked = await AssumptionPickerDialog.show(

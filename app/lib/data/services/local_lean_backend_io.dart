@@ -12,9 +12,13 @@ import '../../domain/models/game_models.dart';
 import '../../domain/models/step_node.dart';
 import 'proof_backend.dart';
 
+export 'proof_backend.dart' show SupersededEvalException;
+
 const int _maxStdinLineBytes = 65536;
 const int _maxStdoutLineBytes = 2 * 1024 * 1024;
 const int _maxConsecutiveFailures = 5;
+
+final Set<Process> _activeLakeBuildProcesses = <Process>{};
 
 bool get _isDesktop =>
     Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -50,10 +54,12 @@ String _readProjectToolchainDirName(String leanProjectDir) {
 }
 
 List<String> _discoverElanHomes(String? override) {
-  final candidates = <String>[];
   if (override != null && override.trim().isNotEmpty) {
-    candidates.add(override.trim());
+    final canon = p.canonicalize(override.trim());
+    return Directory(canon).existsSync() ? [canon] : const [];
   }
+
+  final candidates = <String>[];
   final env = Platform.environment;
   if (env['ELAN_HOME'] != null && env['ELAN_HOME']!.trim().isNotEmpty) {
     candidates.add(env['ELAN_HOME']!.trim());
@@ -83,6 +89,23 @@ List<String> _discoverElanHomes(String? override) {
   return found;
 }
 
+@visibleForTesting
+List<String> sortToolchainsForTesting(List<String> names, String preferredTc) {
+  int priority(String tc) {
+    if (tc == preferredTc) return 0;
+    if (tc.contains(kLeanExpectedVersion)) return 1;
+    return 2;
+  }
+
+  final sorted = List<String>.of(names);
+  sorted.sort((a, b) {
+    final cmp = priority(a).compareTo(priority(b));
+    if (cmp != 0) return cmp;
+    return b.compareTo(a);
+  });
+  return sorted;
+}
+
 List<String> _discoverToolchains(String elanHome, String preferredTc) {
   if (elanHome.isEmpty) return const [];
   final tcDir = Directory(p.join(elanHome, 'toolchains'));
@@ -98,14 +121,7 @@ List<String> _discoverToolchains(String elanHome, String preferredTc) {
   } catch (_) {
     return const [];
   }
-  names.sort((a, b) {
-    if (a == preferredTc) return -1;
-    if (b == preferredTc) return 1;
-    if (a.contains(kLeanExpectedVersion)) return -1;
-    if (b.contains(kLeanExpectedVersion)) return 1;
-    return b.compareTo(a);
-  });
-  return names;
+  return sortToolchainsForTesting(names, preferredTc);
 }
 
 String _discoverLeanProjectDir(String? override) {
@@ -114,6 +130,7 @@ String _discoverLeanProjectDir(String? override) {
     if (File(p.join(trimmed, 'lakefile.toml')).existsSync()) return trimmed;
     final subLean = p.join(trimmed, 'lean');
     if (File(p.join(subLean, 'lakefile.toml')).existsSync()) return subLean;
+    return '';
   }
 
   final roots = <String>[
@@ -185,7 +202,22 @@ Map<String, String> _buildLeanProcessEnv(
       ? p.join(projectDir, '.lake', 'build', 'lib', 'lean')
       : '';
 
-  final existingPath = env['PATH'] ?? env['Path'] ?? '';
+  String pathKey = 'PATH';
+  var existingPath = '';
+  if (Platform.isWindows) {
+    final matchingKeys =
+        env.keys.where((k) => k.toLowerCase() == 'path').toList();
+    if (matchingKeys.isNotEmpty) {
+      pathKey = matchingKeys.first;
+      existingPath = env[pathKey] ?? '';
+      for (var i = 1; i < matchingKeys.length; i++) {
+        env.remove(matchingKeys[i]);
+      }
+    }
+  } else {
+    existingPath = env['PATH'] ?? '';
+  }
+
   final newPath = [
     if (tcBin.isNotEmpty) tcBin,
     if (Platform.isWindows && tcLibLean.isNotEmpty) tcLibLean,
@@ -207,10 +239,8 @@ Map<String, String> _buildLeanProcessEnv(
     env.remove('LEAN_SYSROOT');
   }
 
-  env['PATH'] = newPath;
-  if (Platform.isWindows) {
-    env['Path'] = newPath;
-  } else if (Platform.isLinux && tcLibLean.isNotEmpty) {
+  env[pathKey] = newPath;
+  if (Platform.isLinux && tcLibLean.isNotEmpty) {
     final existingLd = env['LD_LIBRARY_PATH'] ?? '';
     env['LD_LIBRARY_PATH'] = [
       tcLibLean,
@@ -285,8 +315,7 @@ Future<DetectedLeanEnv> detectLocalLeanEnvImpl({
 
   final String summary;
   if (hasBundledSysroot && engineBuilt) {
-    summary =
-        'Ready! Standalone bundled Lean 4 engine is ready (zero elan install required).';
+    summary = 'Bundled Lean 4 engine ready.';
   } else if (primaryElan.isEmpty) {
     summary =
         'No local elan/Lean 4 installation found yet. Point to your ELAN_HOME folder or switch to Remote / LAN Server.';
@@ -295,9 +324,9 @@ Future<DetectedLeanEnv> detectLocalLeanEnvImpl({
         'Found Lean at $primaryElan, but could not locate the ProofScratch/lean folder automatically.';
   } else if (!engineBuilt) {
     summary =
-        'Lean 4 & project folder detected! Click "Build Lean Engine" once (~20s) to compile proofscratch-engine.';
+        'Lean 4 and project folder detected. Click "Build Lean Engine" to compile proofscratch-engine.';
   } else {
-    summary = 'Ready! Local Lean 4 engine is compiled and verified.';
+    summary = 'Local Lean 4 engine ready.';
   }
 
   return DetectedLeanEnv(
@@ -311,9 +340,30 @@ Future<DetectedLeanEnv> detectLocalLeanEnvImpl({
   );
 }
 
+Future<void> cancelActiveLakeBuildsImpl() async {
+  final procs = _activeLakeBuildProcesses.toList();
+  _activeLakeBuildProcesses.clear();
+  for (final proc in procs) {
+    try {
+      proc.kill(ProcessSignal.sigkill);
+    } catch (_) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+  }
+}
+
+void resetLocalBackendCircuitBreakerImpl(ProofBackend? backend) {
+  if (backend is LocalLeanBackend) {
+    backend.resetCircuitBreaker();
+  }
+}
+
 Future<bool> runLocalLakeBuildImpl({
   required LeanSetupConfig config,
   required void Function(String line) onLog,
+  Duration timeout = const Duration(minutes: 5),
 }) async {
   if (!_isDesktop) {
     onLog('Local lake build is only available on Windows, macOS, and Linux.');
@@ -352,44 +402,77 @@ Future<bool> runLocalLakeBuildImpl({
   onLog('Running: $executable build');
   onLog('Working dir: $projectDir');
 
+  Process? proc;
+  Timer? timeoutTimer;
+  StreamSubscription<String>? outSub;
+  StreamSubscription<String>? errSub;
+  var timedOut = false;
+
   try {
-    final proc = await Process.start(
+    proc = await Process.start(
       executable,
       const ['build'],
       workingDirectory: projectDir,
       environment: env,
     );
+    _activeLakeBuildProcesses.add(proc);
 
-    final outDone = proc.stdout
+    timeoutTimer = Timer(timeout, () {
+      timedOut = true;
+      onLog('lake build timed out after ${timeout.inSeconds}s; terminating.');
+      try {
+        proc?.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+    });
+
+    final outDone = Completer<void>();
+    final errDone = Completer<void>();
+    outSub = proc.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen(onLog, onError: (Object _) {})
-        .asFuture<void>();
-    final errDone = proc.stderr
+        .listen(
+      onLog,
+      onError: (Object _) {
+        if (!outDone.isCompleted) outDone.complete();
+      },
+      onDone: () {
+        if (!outDone.isCompleted) outDone.complete();
+      },
+    );
+    errSub = proc.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen(onLog, onError: (Object _) {})
-        .asFuture<void>();
+        .listen(
+      onLog,
+      onError: (Object _) {
+        if (!errDone.isCompleted) errDone.complete();
+      },
+      onDone: () {
+        if (!errDone.isCompleted) errDone.complete();
+      },
+    );
 
     final code = await proc.exitCode;
-    await Future.wait([outDone, errDone]);
+    await Future.wait([outDone.future, errDone.future])
+        .timeout(const Duration(seconds: 2), onTimeout: () => const <void>[]);
+    if (timedOut) return false;
     if (code == 0) {
-      onLog('Build succeeded! proofscratch-engine is ready.');
+      onLog('Build succeeded. proofscratch-engine is ready.');
       return true;
     }
     onLog('lake build exited with code $code.');
     return false;
   } catch (e) {
-    onLog('Failed to spawn lake: $e');
+    onLog('Failed to spawn lake: ${formatUserError(e)}');
     return false;
+  } finally {
+    timeoutTimer?.cancel();
+    await outSub?.cancel();
+    await errSub?.cancel();
+    if (proc != null) {
+      _activeLakeBuildProcesses.remove(proc);
+    }
   }
-}
-
-class SupersededEvalException implements Exception {
-  const SupersededEvalException();
-
-  @override
-  String toString() => 'SupersededEvalException';
 }
 
 class _PendingRequest {
@@ -416,6 +499,7 @@ class LocalLeanBackend implements ProofBackend {
     @visibleForTesting this.argumentsOverride,
     @visibleForTesting this.startupTimeout = const Duration(seconds: 20),
     @visibleForTesting this.evalTimeout = const Duration(seconds: 8),
+    @visibleForTesting this.circuitResetCooldown = const Duration(seconds: 30),
   });
 
   final LeanSetupConfig config;
@@ -427,6 +511,8 @@ class LocalLeanBackend implements ProofBackend {
   final Duration startupTimeout;
   @visibleForTesting
   final Duration evalTimeout;
+  @visibleForTesting
+  final Duration circuitResetCooldown;
 
   Process? _proc;
   StreamSubscription<List<int>>? _stdoutSub;
@@ -439,6 +525,8 @@ class LocalLeanBackend implements ProofBackend {
   String _leanVersion = 'unknown';
   int _reqCounter = 0;
   int _consecutiveFailures = 0;
+  DateTime? _circuitOpenedAt;
+  Future<void> _stdinWriteChain = Future<void>.value();
   final List<String> _lastStderr = <String>[];
   final Queue<_PendingRequest> _queue = Queue<_PendingRequest>();
   _PendingRequest? _inFlight;
@@ -446,6 +534,22 @@ class LocalLeanBackend implements ProofBackend {
 
   @visibleForTesting
   int get consecutiveFailures => _consecutiveFailures;
+
+  bool get isCircuitOpen => _consecutiveFailures >= _maxConsecutiveFailures;
+
+  void resetCircuitBreaker() {
+    _consecutiveFailures = 0;
+    _circuitOpenedAt = null;
+    _respawnTimer?.cancel();
+    _respawnTimer = null;
+  }
+
+  void _recordFailure() {
+    _consecutiveFailures += 1;
+    if (_consecutiveFailures >= _maxConsecutiveFailures) {
+      _circuitOpenedAt = DateTime.now();
+    }
+  }
 
   Future<void> _ensureStarted() async {
     if (_disposed) {
@@ -464,13 +568,12 @@ class LocalLeanBackend implements ProofBackend {
       throw StateError('LocalLeanBackend has been disposed.');
     }
 
-    // Assign _readyCompleter synchronously BEFORE any `await` so overlapping
-    // _ensureStarted() calls coalesce cleanly instead of spawning duplicate processes.
     final completer = Completer<void>();
     _readyCompleter = completer;
     _isReady = false;
     _lastStderr.clear();
     _stdoutLineBuf.clear();
+    _stdinWriteChain = Future<void>.value();
 
     final String exePath;
     final List<String> exeArgs;
@@ -528,6 +631,7 @@ class LocalLeanBackend implements ProofBackend {
     _startupTimer?.cancel();
     _startupTimer = Timer(startupTimeout, () {
       if (!completer.isCompleted) {
+        _recordFailure();
         _killProcess(failReadyWith: null);
         completer.completeError(
           TimeoutException(
@@ -566,6 +670,7 @@ class LocalLeanBackend implements ProofBackend {
       _proc = child;
       unawaited(child.stdin.done.catchError((Object _) {}));
 
+      final stderrDone = Completer<void>();
       _stderrSub = child.stderr
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
@@ -577,7 +682,12 @@ class LocalLeanBackend implements ProofBackend {
             if (_lastStderr.length > 20) _lastStderr.removeAt(0);
           }
         },
-        onError: (Object _) {},
+        onError: (Object _) {
+          if (!stderrDone.isCompleted) stderrDone.complete();
+        },
+        onDone: () {
+          if (!stderrDone.isCompleted) stderrDone.complete();
+        },
       );
 
       _stdoutSub = child.stdout.listen(
@@ -589,12 +699,19 @@ class LocalLeanBackend implements ProofBackend {
         },
       );
 
-      unawaited(child.exitCode.then((code) {
+      unawaited(child.exitCode.then((code) async {
+        if (_proc != child && completer.isCompleted) return;
+        if (_proc == child) _isReady = false;
+        try {
+          await stderrDone.future.timeout(const Duration(milliseconds: 50));
+        } catch (_) {}
         if (_proc != child && completer.isCompleted) return;
         _startupTimer?.cancel();
         _startupTimer = null;
-        final reason =
-            'Lean worker exited (code=$code${_lastStderr.isNotEmpty ? ', stderr=${_lastStderr.join(' | ')}' : ''})';
+        final stderrSummary = _lastStderr.join(' | ');
+        final reason = stderrSummary.isNotEmpty
+            ? 'Lean worker exited (code $code): $stderrSummary'
+            : 'Lean worker exited (code $code)';
         if (!completer.isCompleted) {
           completer.completeError(Exception(reason));
         }
@@ -605,6 +722,7 @@ class LocalLeanBackend implements ProofBackend {
     } catch (e) {
       _startupTimer?.cancel();
       _startupTimer = null;
+      _recordFailure();
       if (_readyCompleter == completer) _readyCompleter = null;
       if (!completer.isCompleted) completer.completeError(e);
     }
@@ -654,7 +772,6 @@ class LocalLeanBackend implements ProofBackend {
       _startupTimer?.cancel();
       _startupTimer = null;
       _isReady = true;
-      _consecutiveFailures = 0;
       _leanVersion = (msg['leanVersion'] ?? kLeanExpectedVersion).toString();
       if (!readyCompleter.isCompleted) readyCompleter.complete();
       _drainQueue();
@@ -662,7 +779,18 @@ class LocalLeanBackend implements ProofBackend {
     }
 
     final active = _inFlight;
-    if (active != null && (msg['id'] == null || msg['id'] == active.id)) {
+    final msgId = msg['id'];
+    final isExactMatch =
+        active != null && msgId is String && msgId == active.id;
+    final isFramingErrorReply = active != null &&
+        msgId is String &&
+        msgId.isEmpty &&
+        msg['ok'] == false;
+    if (isExactMatch || isFramingErrorReply) {
+      if (isExactMatch) {
+        _consecutiveFailures = 0;
+        _circuitOpenedAt = null;
+      }
       _inFlight = null;
       active.timer?.cancel();
       if (!active.completer.isCompleted) {
@@ -675,12 +803,10 @@ class LocalLeanBackend implements ProofBackend {
   Process? _killProcess({Object? failReadyWith}) {
     _startupTimer?.cancel();
     _startupTimer = null;
-    final subOut = _stdoutSub;
-    final subErr = _stderrSub;
+    unawaited(_stdoutSub?.cancel());
     _stdoutSub = null;
+    unawaited(_stderrSub?.cancel());
     _stderrSub = null;
-    if (subOut != null) unawaited(subOut.cancel());
-    if (subErr != null) unawaited(subErr.cancel());
     _stdoutLineBuf.clear();
 
     final pRef = _proc;
@@ -715,12 +841,13 @@ class LocalLeanBackend implements ProofBackend {
 
   void _scheduleBackgroundRespawn() {
     if (_disposed || _proc != null || _respawnTimer != null) return;
+    if (_queue.isEmpty) return;
     if (_consecutiveFailures >= _maxConsecutiveFailures) return;
     final exponent = _consecutiveFailures.clamp(0, 5);
     final delayMs = (250 * (1 << exponent)).clamp(250, 5000);
     _respawnTimer = Timer(Duration(milliseconds: delayMs), () {
       _respawnTimer = null;
-      if (!_disposed && _proc == null) {
+      if (!_disposed && _proc == null && _queue.isNotEmpty) {
         unawaited(_start().catchError((Object err) {
           _failQueue(err);
         }));
@@ -741,8 +868,7 @@ class LocalLeanBackend implements ProofBackend {
     }
     _failQueue(err);
     if (!_disposed) {
-      _consecutiveFailures += 1;
-      _scheduleBackgroundRespawn();
+      _recordFailure();
     }
   }
 
@@ -760,7 +886,6 @@ class LocalLeanBackend implements ProofBackend {
       throw const FormatException('Request exceeds 64 KiB limit.');
     }
 
-    // Push & coalesce synchronously BEFORE awaiting _ensureStarted() to prevent TOCTOU races
     if (cmd == 'eval' && _queue.isNotEmpty) {
       final remaining = <_PendingRequest>[];
       while (_queue.isNotEmpty) {
@@ -779,9 +904,17 @@ class LocalLeanBackend implements ProofBackend {
     if (_proc == null &&
         _readyCompleter == null &&
         _consecutiveFailures >= _maxConsecutiveFailures) {
-      throw Exception(
-        'Lean worker crashed $_maxConsecutiveFailures times consecutively; circuit breaker open. Check Setup or rebuild the Lean engine.',
-      );
+      final openedAt = _circuitOpenedAt;
+      final cooldownElapsed = openedAt != null &&
+          DateTime.now().difference(openedAt) >= circuitResetCooldown;
+      if (cooldownElapsed) {
+        _consecutiveFailures = _maxConsecutiveFailures - 1;
+        _circuitOpenedAt = null;
+      } else {
+        throw Exception(
+          'Lean worker crashed $_maxConsecutiveFailures times consecutively; circuit breaker open. Check Setup or retry.',
+        );
+      }
     }
 
     final req = _PendingRequest(
@@ -819,37 +952,36 @@ class LocalLeanBackend implements ProofBackend {
     item.timer = Timer(item.timeout, () {
       if (_inFlight == item) {
         _inFlight = null;
-        _consecutiveFailures += 1;
+        _recordFailure();
         final timeoutErr = TimeoutException(
-          'Lean evaluation timed out after ${item.timeout.inMilliseconds}ms (worker restarted).',
+          'Lean evaluation timed out after ${item.timeout.inMilliseconds}ms.',
         );
         _killProcess(failReadyWith: timeoutErr);
         if (!item.completer.isCompleted) {
           item.completer.completeError(timeoutErr);
         }
-        if (!_disposed) {
+        if (_disposed || _consecutiveFailures >= _maxConsecutiveFailures) {
+          final queueErr = _consecutiveFailures >= _maxConsecutiveFailures
+              ? Exception(
+                  'Lean worker crashed $_maxConsecutiveFailures times consecutively; circuit breaker open. Check Setup or retry.',
+                )
+              : timeoutErr;
+          _failQueue(queueErr);
+        } else if (_queue.isNotEmpty) {
           _scheduleBackgroundRespawn();
-        } else {
-          _failQueue(timeoutErr);
         }
       }
     });
 
-    try {
+    _stdinWriteChain = _stdinWriteChain.then((_) async {
+      if (_proc != child || _disposed) return;
       child.stdin.writeln(item.wireLine);
-      unawaited(child.stdin.flush().catchError((Object e) {
-        if (_proc == child) {
-          _handleUnexpectedExit('stdin flush failed: $e');
-        }
-      }));
-    } catch (e) {
-      item.timer?.cancel();
-      _inFlight = null;
-      _handleUnexpectedExit('stdin write failed: $e');
-      if (!item.completer.isCompleted) {
-        item.completer.completeError(e);
+      await child.stdin.flush();
+    }).catchError((Object e) {
+      if (_proc == child && !_disposed) {
+        _handleUnexpectedExit('stdin write failed: $e');
       }
-    }
+    });
   }
 
   @override
@@ -865,14 +997,15 @@ class LocalLeanBackend implements ProofBackend {
         ok: ok,
         leanVersion: ver,
         detail: ok
-            ? 'Direct local Lean $ver engine active (zero Node.js required)'
-            : 'Local Lean ping returned unexpected reply.',
+            ? 'Local Lean $ver engine connected.'
+            : (res['error'] ?? 'Local Lean ping returned unexpected reply.')
+                .toString(),
       );
     } catch (e) {
       return BackendHealth(
         ok: false,
         leanVersion: 'offline',
-        detail: e.toString(),
+        detail: formatUserError(e),
       );
     }
   }
@@ -925,10 +1058,6 @@ class LocalLeanBackend implements ProofBackend {
       }
     }
     _failQueue(err);
-    unawaited(_stdoutSub?.cancel());
-    _stdoutSub = null;
-    unawaited(_stderrSub?.cancel());
-    _stderrSub = null;
     final killed = _killProcess(failReadyWith: err);
     if (killed != null) {
       try {

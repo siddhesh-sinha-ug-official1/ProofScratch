@@ -3,17 +3,26 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
 
+import '../../core/app_config.dart';
 import 'storage_service.dart';
 
 const _storageKey = 'proofscratch.flutter.state.v1';
 const _corruptBackupKey = 'proofscratch.flutter.state.v1.corrupt_bak';
 
 class WebStorageService implements StorageService {
+  WebStorageService({StorageErrorCallback? onSaveError})
+      : _onSaveError = onSaveError;
+
+  final StorageErrorCallback? _onSaveError;
+  String? _lastSaveError;
+
+  String? get lastSaveError => _lastSaveError;
+
   @override
   Future<StorageLoadResult> loadState() async {
     try {
       final raw = web.window.localStorage.getItem(_storageKey);
-      if (raw == null || raw.isEmpty) {
+      if (raw == null || raw.trim().isEmpty) {
         return const StorageLoadResult(<String, dynamic>{});
       }
       final decoded = jsonDecode(raw);
@@ -44,20 +53,30 @@ class WebStorageService implements StorageService {
   void _backupCorrupt(String raw) {
     try {
       web.window.localStorage.setItem(_corruptBackupKey, raw);
-      web.window.localStorage.removeItem(_storageKey);
     } catch (_) {
-      // Ignore quota errors while backing up
+      // Ignore quota errors while writing backup
     }
+    try {
+      web.window.localStorage.removeItem(_storageKey);
+    } catch (_) {}
   }
 
   @override
   Future<void> saveState(Map<String, dynamic> state) async {
     try {
       web.window.localStorage.setItem(_storageKey, jsonEncode(state));
+      _lastSaveError = null;
     } catch (e) {
-      debugPrint('[ProofScratch WebStorage] Save failed (quota/private): $e');
+      final msg = 'Could not save progress in browser storage: '
+          '${formatUserError(e)}';
+      _lastSaveError = msg;
+      debugPrint('[ProofScratch WebStorage] $msg');
+      _onSaveError?.call(msg);
     }
   }
 }
 
-StorageService createPlatformStorageService() => WebStorageService();
+StorageService createPlatformStorageService({
+  StorageErrorCallback? onSaveError,
+}) =>
+    WebStorageService(onSaveError: onSaveError);

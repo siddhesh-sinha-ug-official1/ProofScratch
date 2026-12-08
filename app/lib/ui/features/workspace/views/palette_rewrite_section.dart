@@ -15,25 +15,31 @@ class PaletteRewriteSection extends StatelessWidget {
     super.key,
     required this.vm,
     required this.level,
-    required this.snapshot,
+    required this.filteredAssumptions,
     required this.rules,
     required this.filteredRules,
     required this.search,
     required this.targetHyp,
     required this.onSnap,
+    this.compactMode = false,
   });
 
   final ProofAppViewModel vm;
   final LevelMeta level;
-  final StateSnapshot snapshot;
+  final List<AssumptionItem> filteredAssumptions;
   final Map<String, RuleMeta> rules;
   final List<String> filteredRules;
   final String search;
   final String targetHyp;
+  final bool compactMode;
   final SnapBlockCallback onSnap;
 
   @override
   Widget build(BuildContext context) {
+    final noMatches = search.isNotEmpty &&
+        filteredAssumptions.isEmpty &&
+        filteredRules.isEmpty;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -46,7 +52,7 @@ class PaletteRewriteSection extends StatelessWidget {
             padding: const EdgeInsets.all(8),
             margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: ScratchPalette.surfaceMuted,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: ScratchPalette.borderLight),
             ),
@@ -115,88 +121,89 @@ class PaletteRewriteSection extends StatelessWidget {
             ),
           ),
         ],
-        if (snapshot.assumptions.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.only(bottom: 6),
-            child: Text(
-              'From Your Assumptions',
+        if (noMatches)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: ScratchPalette.surfaceMuted,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: ScratchPalette.borderLight),
+            ),
+            child: const Text(
+              'No matching theorems or assumptions.',
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: ScratchPalette.assumptionBorder,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: ScratchPalette.inkMuted,
               ),
             ),
-          ),
-          for (final h in snapshot.assumptions)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: RewriteRuleTile(
-                ruleId: h.name,
-                statement: h.prop,
-                reverse: vm.rewriteReverse && level.allowReverse,
-                target: targetHyp,
-                occ: level.allowOcc ? vm.rewriteOcc : 0,
-                disabled: targetHyp == h.name,
-                allowArgs: level.allowArgs,
-                fill: ScratchPalette.assumptionFill,
-                border: ScratchPalette.assumptionBorder,
-                onSnap: () => unawaited(
-                  onSnap(
-                    StepNode(
-                      uid: TreeOps.nextUid(),
-                      kind: 'rw',
-                      rule: h.name,
-                      rev: vm.rewriteReverse && level.allowReverse,
-                      target: targetHyp,
-                      occ: level.allowOcc ? vm.rewriteOcc : 0,
+          )
+        else ...[
+          if (filteredAssumptions.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text(
+                'From Your Assumptions',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: ScratchPalette.assumptionBorder,
+                ),
+              ),
+            ),
+            for (final h in filteredAssumptions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: RewriteRuleTile(
+                  ruleId: h.name,
+                  statement: h.prop,
+                  reverse: vm.rewriteReverse && level.allowReverse,
+                  target: targetHyp,
+                  occ: level.allowOcc ? vm.rewriteOcc : 0,
+                  disabled: targetHyp == h.name,
+                  allowArgs: level.allowArgs,
+                  compactMode: compactMode,
+                  fill: ScratchPalette.assumptionFill,
+                  border: ScratchPalette.assumptionBorder,
+                  onSnap: () => unawaited(
+                    onSnap(
+                      StepNode(
+                        uid: TreeOps.nextUid(),
+                        kind: 'rw',
+                        rule: h.name,
+                        rev: vm.rewriteReverse && level.allowReverse,
+                        target: targetHyp,
+                        occ: level.allowOcc ? vm.rewriteOcc : 0,
+                      ),
+                    ),
+                  ),
+                  onSnapWithArgs: () => unawaited(
+                    openRwWithArgsDialog(context, vm, h.name, h.prop, onSnap),
+                  ),
+                  onInspect: () => unawaited(
+                    showRulePreviewDialog(
+                      context,
+                      title: h.name,
+                      subtitle: 'In-scope assumption',
+                      statement: '${h.name} : ${h.prop}',
                     ),
                   ),
                 ),
-                onSnapWithArgs: () => unawaited(
-                  openRwWithArgsDialog(context, vm, h.name, h.prop, onSnap),
-                ),
-                onInspect: () => unawaited(
-                  showRulePreviewDialog(
-                    context,
-                    title: h.name,
-                    subtitle: 'In-scope assumption',
-                    statement: '${h.name} : ${h.prop}',
-                  ),
-                ),
               ),
-            ),
-          const SizedBox(height: 8),
-        ],
-        if (level.allowedRules.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.only(bottom: 6),
-            child: Text(
-              'Unlocked Theorems',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: ScratchPalette.motionBorder,
-              ),
-            ),
-          ),
-          if (filteredRules.isEmpty && search.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: ScratchPalette.borderLight),
-              ),
-              child: const Text(
-                'No matching theorems',
+            const SizedBox(height: 8),
+          ],
+          if (filteredRules.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text(
+                'Unlocked Theorems',
                 style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: ScratchPalette.inkMuted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: ScratchPalette.motionBorder,
                 ),
               ),
-            )
-          else
+            ),
             for (final ruleId in filteredRules)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
@@ -208,6 +215,7 @@ class PaletteRewriteSection extends StatelessWidget {
                   occ: level.allowOcc ? vm.rewriteOcc : 0,
                   disabled: false,
                   allowArgs: level.allowArgs,
+                  compactMode: compactMode,
                   fill: ScratchPalette.motionFill,
                   border: ScratchPalette.motionBorder,
                   onSnap: () => unawaited(
@@ -243,6 +251,7 @@ class PaletteRewriteSection extends StatelessWidget {
                   ),
                 ),
               ),
+          ],
         ],
       ],
     );
@@ -264,6 +273,7 @@ class RewriteRuleTile extends StatelessWidget {
     required this.onSnap,
     required this.onSnapWithArgs,
     required this.onInspect,
+    this.compactMode = false,
   });
 
   final String ruleId;
@@ -273,6 +283,7 @@ class RewriteRuleTile extends StatelessWidget {
   final int occ;
   final bool disabled;
   final bool allowArgs;
+  final bool compactMode;
   final Color fill;
   final Color border;
   final VoidCallback onSnap;
@@ -288,24 +299,26 @@ class RewriteRuleTile extends StatelessWidget {
 
     final tile = Opacity(
       opacity: disabled ? 0.45 : 1.0,
-      child: Tooltip(
-        message: disabled
-            ? 'Cannot rewrite $ruleId inside itself'
-            : (statement.isNotEmpty ? '$ruleId : $statement' : ruleId),
-        child: Material(
-          color: fill,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: border, width: 1.5),
-            ),
-            child: Row(
-              children: [
-                Expanded(
+      child: Material(
+        color: fill,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border, width: 1.5),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: disabled
+                      ? 'Cannot rewrite $ruleId inside itself'
+                      : (statement.isNotEmpty
+                          ? '$ruleId : $statement'
+                          : ruleId),
                   child: Semantics(
                     button: !disabled,
-                    label: 'Snap rw $arrow$ruleId$occSuffix$atSuffix',
+                    label: 'Add rw $arrow$ruleId$occSuffix$atSuffix',
                     child: InkWell(
                       borderRadius: const BorderRadius.only(
                         topLeft: Radius.circular(9),
@@ -319,74 +332,88 @@ class RewriteRuleTile extends StatelessWidget {
                           children: [
                             Text(
                               displayLabel,
-                              style: mathMonoStyle.copyWith(
+                              style: mathMonoBoldStyle.copyWith(
                                 color: Colors.white,
-                                fontSize: 12.4,
-                                fontWeight: FontWeight.w800,
+                                fontSize: 12.2,
                               ),
                             ),
-                            if (statement.isNotEmpty)
+                            if (statement.isNotEmpty) ...[
+                              const SizedBox(height: 1),
                               Text(
                                 statement,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: mathMonoStyle.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.92),
+                                  color: Colors.white.withValues(alpha: 0.9),
                                   fontSize: 11,
-                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
+                            ],
                           ],
                         ),
                       ),
                     ),
                   ),
                 ),
-                if (statement.isNotEmpty)
-                  IconButton(
-                    tooltip: 'Inspect full theorem',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
-                      color: Colors.white,
-                    ),
-                    onPressed: onInspect,
+              ),
+              if (statement.isNotEmpty)
+                IconButton(
+                  tooltip: 'Inspect full theorem',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: Colors.white,
                   ),
-                if (allowArgs && !disabled)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: onSnapWithArgs,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.24),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          '+ arg',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
+                  onPressed: onInspect,
+                ),
+              if (allowArgs && !disabled)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Tooltip(
+                    message: 'Pass explicit arguments to $ruleId',
+                    child: Semantics(
+                      button: true,
+                      label: 'Add arguments for $ruleId',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: onSnapWithArgs,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 32,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              '+ arg',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
       ),
     );
 
-    if (disabled) return tile;
+    if (disabled || compactMode) return tile;
     final payload = PaletteBlockDragData(
       buildNode: () => StepNode(
         uid: TreeOps.nextUid(),

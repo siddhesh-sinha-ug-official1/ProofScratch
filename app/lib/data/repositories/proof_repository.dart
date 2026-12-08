@@ -25,15 +25,19 @@ class ProofRepository {
     ProofBackend? overrideBackend,
     EnvDetector? envDetector,
     LakeBuilder? lakeBuilder,
-  })  : _storage = storage ?? createStorageService(),
-        _overrideBackend = overrideBackend,
+    StorageErrorCallback? onStorageError,
+  })  : _overrideBackend = overrideBackend,
         _envDetector = envDetector ?? detectLocalLeanEnv,
-        _lakeBuilder = lakeBuilder ?? runLocalLakeBuild;
+        _lakeBuilder = lakeBuilder ?? runLocalLakeBuild,
+        _onStorageError = onStorageError {
+    _storage = storage ?? createStorageService(onSaveError: _reportSaveError);
+  }
 
-  final StorageService _storage;
+  late final StorageService _storage;
   final ProofBackend? _overrideBackend;
   final EnvDetector _envDetector;
   final LakeBuilder _lakeBuilder;
+  StorageErrorCallback? _onStorageError;
 
   ProofBackend? _activeBackend;
   int _backendGen = 0;
@@ -44,13 +48,23 @@ class ProofRepository {
   bool _sandboxMode = false;
   bool _recoveredFromCorruption = false;
   String? _lastConfigError;
+  String? _lastSaveError;
   Future<void> _writeChain = Future<void>.value();
 
   LeanSetupConfig? get config => _config;
-  PacksResponse? get cachedPacks => _cachedPacks;
   Set<String> get solvedKeys => Set<String>.unmodifiable(_solvedKeys);
   bool get sandboxMode => _sandboxMode;
   bool get recoveredFromCorruption => _recoveredFromCorruption;
+  String? get lastSaveError => _lastSaveError;
+
+  set onStorageError(StorageErrorCallback? callback) {
+    _onStorageError = callback;
+  }
+
+  void _reportSaveError(String message) {
+    _lastSaveError = message;
+    _onStorageError?.call(message);
+  }
 
   List<StepNode> getSavedProof(String storageKey) =>
       List<StepNode>.unmodifiable(_savedProofs[storageKey] ?? const []);
@@ -69,6 +83,10 @@ class ProofRepository {
     required void Function(String line) onLog,
   }) =>
       _lakeBuilder(config: config, onLog: onLog);
+
+  void resetBackendCircuitBreaker() {
+    resetLocalBackendCircuitBreaker(_activeBackend);
+  }
 
   Future<({LeanSetupConfig config, DetectedLeanEnv detected})>
       initialize() async {
@@ -92,7 +110,10 @@ class ProofRepository {
             final node = StepNode.fromJson(item);
             if (node != null) parsed.add(node);
           }
-          if (parsed.isNotEmpty) _savedProofs[key] = parsed;
+          if (parsed.isNotEmpty) {
+            _savedProofs[key] = parsed;
+            TreeOps.seedUidFromNodes(parsed);
+          }
         }
       }
     }
@@ -145,47 +166,72 @@ class ProofRepository {
     _config = cfg;
     _lastConfigError = null;
     try {
-      await _rebuildBackend(cfg);
+      final nextBackend = _createBackendForConfig(cfg);
+      await _swapBackend(nextBackend);
     } catch (e) {
-      // Never brick startup on a malformed persisted or ?server= URL; land cleanly in Setup.
-      _lastConfigError = 'Invalid server configuration: $e';
+      _lastConfigError = 'Invalid server configuration: ${formatUserError(e)}';
       _activeBackend = null;
     }
     return (config: cfg, detected: detected);
   }
 
-  Future<void> updateConfig(LeanSetupConfig next) async {
-    _config = next;
-    _cachedPacks = null;
-    _lastConfigError = null;
-    await _rebuildBackend(next);
-    await _persist();
+  ProofBackend _createBackendForConfig(LeanSetupConfig cfg) {
+    if (_overrideBackend != null) return _overrideBackend;
+    if (cfg.mode == BackendMode.local) {
+      return createLocalLeanBackend(cfg);
+    }
+    return RemoteHttpBackend(baseUrl: cfg.remoteUrl);
   }
 
-  Future<void> _rebuildBackend(LeanSetupConfig cfg) async {
-    final gen = ++_backendGen;
-    if (_overrideBackend != null) {
-      _activeBackend = _overrideBackend;
-      return;
+  Future<void> updateConfig(LeanSetupConfig next) async {
+    // Validate and construct the new backend BEFORE mutating _config or
+    // disposing the currently working backend.
+    final nextBackend = _createBackendForConfig(next);
+    final committed = await _swapBackend(nextBackend, commitConfig: next);
+    if (committed) {
+      await _persist();
     }
-    final old = _activeBackend;
-    _activeBackend = null;
-    if (old != null) {
-      await old.dispose();
-    }
-    if (gen != _backendGen) return;
+  }
 
-    final ProofBackend nextBackend;
-    if (cfg.mode == BackendMode.local) {
-      nextBackend = createLocalLeanBackend(cfg);
-    } else {
-      nextBackend = RemoteHttpBackend(baseUrl: cfg.remoteUrl);
+  Future<bool> _swapBackend(
+    ProofBackend nextBackend, {
+    LeanSetupConfig? commitConfig,
+  }) async {
+    final gen = ++_backendGen;
+    final old = _activeBackend;
+    if (identical(old, nextBackend)) {
+      if (commitConfig != null) {
+        _config = commitConfig;
+        _cachedPacks = null;
+        _lastConfigError = null;
+      }
+      return true;
+    }
+
+    _activeBackend = null;
+    if (old != null && !identical(old, _overrideBackend)) {
+      try {
+        await old.dispose();
+      } catch (e) {
+        debugPrint('[ProofScratch Repo] Previous backend dispose error: $e');
+      }
     }
     if (gen != _backendGen) {
-      await nextBackend.dispose();
-      return;
+      if (!identical(nextBackend, _overrideBackend)) {
+        try {
+          await nextBackend.dispose();
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    if (commitConfig != null) {
+      _config = commitConfig;
+      _cachedPacks = null;
+      _lastConfigError = null;
     }
     _activeBackend = nextBackend;
+    return true;
   }
 
   Future<BackendHealth> checkHealth() async {
@@ -241,6 +287,27 @@ class ProofRepository {
     await _persist();
   }
 
+  Future<void> saveProofAndMarkSolved(
+    String storageKey,
+    List<StepNode> steps, {
+    required bool solved,
+  }) async {
+    var changed = false;
+    if (steps.isEmpty) {
+      if (_savedProofs.remove(storageKey) != null) changed = true;
+    } else {
+      _savedProofs[storageKey] = List<StepNode>.of(steps);
+      changed = true;
+    }
+    if (solved && !_solvedKeys.contains(storageKey)) {
+      _solvedKeys = {..._solvedKeys, storageKey};
+      changed = true;
+    }
+    if (changed) {
+      await _persist();
+    }
+  }
+
   Future<void> setSandboxMode(bool enabled) async {
     _sandboxMode = enabled;
     await _persist();
@@ -252,8 +319,6 @@ class ProofRepository {
     await _persist();
   }
 
-  /// Serializes all disk/storage writes through a FIFO async chain so rapid edits
-  /// never interleave or truncate `state.json`.
   Future<void> _persist() {
     final snapshot = <String, dynamic>{
       'schemaVersion': 2,
@@ -265,18 +330,39 @@ class ProofRepository {
       },
       if (_config != null) 'config': _config!.toJson(),
     };
-    _writeChain = _writeChain
-        .catchError((Object _) {})
-        .then((_) => _storage.saveState(snapshot));
+    _writeChain = _writeChain.catchError((Object _) {}).then((_) async {
+      try {
+        await _storage.saveState(snapshot);
+      } catch (e) {
+        _reportSaveError(
+            'Could not save progress locally: ${formatUserError(e)}');
+      }
+    });
     return _writeChain;
   }
 
   Future<void> dispose() async {
-    await _writeChain;
+    _backendGen++;
+    try {
+      await cancelActiveLakeBuilds();
+    } catch (e) {
+      debugPrint('[ProofScratch Repo] Lake build cancellation error: $e');
+    }
+    try {
+      await _writeChain;
+    } catch (e) {
+      debugPrint('[ProofScratch Repo] Pending write drain error: $e');
+    }
     if (_overrideBackend == null) {
       final b = _activeBackend;
       _activeBackend = null;
-      await b?.dispose();
+      if (b != null) {
+        try {
+          await b.dispose();
+        } catch (e) {
+          debugPrint('[ProofScratch Repo] Backend dispose error: $e');
+        }
+      }
     }
   }
 }

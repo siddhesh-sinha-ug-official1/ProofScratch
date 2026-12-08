@@ -16,10 +16,12 @@ class BlockPaletteWidget extends StatefulWidget {
     super.key,
     required this.vm,
     this.onBlockSnapped,
+    this.compactMode = false,
   });
 
   final ProofAppViewModel vm;
   final VoidCallback? onBlockSnapped;
+  final bool compactMode;
 
   @override
   State<BlockPaletteWidget> createState() => _BlockPaletteWidgetState();
@@ -134,11 +136,11 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
     if (highlight) {
       button = DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
           boxShadow: [
             BoxShadow(
-              color: ScratchPalette.hatFill.withValues(alpha: 0.55),
-              blurRadius: 10,
+              color: ScratchPalette.hatFill.withValues(alpha: 0.45),
+              blurRadius: 8,
               spreadRadius: 1,
             ),
           ],
@@ -146,7 +148,7 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
         child: button,
       );
     }
-    if (dragNodeBuilder == null) return button;
+    if (dragNodeBuilder == null || widget.compactMode) return button;
     final payload = PaletteBlockDragData(
       buildNode: dragNodeBuilder,
       label: label,
@@ -181,6 +183,12 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
     final targetHyp = lv.allowAtHyp ? vm.rewriteTarget : '';
     final atSuffix = targetHyp.isEmpty ? '' : ' at $targetHyp';
 
+    final filteredAssumptions = snap.assumptions.where((h) {
+      if (search.isEmpty) return true;
+      return h.name.toLowerCase().contains(search) ||
+          h.prop.toLowerCase().contains(search);
+    }).toList();
+
     final filteredRules = lv.allowedRules.where((id) {
       if (search.isEmpty) return true;
       final meta = rules[id];
@@ -195,6 +203,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
     final showSharedTarget = lv.allowAtHyp &&
         snap.assumptions.isNotEmpty &&
         tactics.any((t) => t.supportsAtHyp);
+    final showSearch = tactics.contains(TacticKind.rw) &&
+        (lv.allowedRules.length + snap.assumptions.length > 6);
     final isTutorialStart = lv.packId == 'nng4' &&
         lv.worldId == 'tutorial' &&
         lv.id == 1 &&
@@ -202,13 +212,13 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
 
     return Container(
       decoration: const BoxDecoration(
-        color: Colors.white,
+        color: ScratchPalette.panelBg,
         border: Border(right: BorderSide(color: ScratchPalette.borderLight)),
       ),
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -216,33 +226,37 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                   children: [
                     Icon(
                       Icons.extension_rounded,
-                      size: 18,
-                      color: ScratchPalette.motionFill,
+                      size: 17,
+                      color: ScratchPalette.brandInk,
                     ),
                     SizedBox(width: 6),
                     Text(
                       'Block Tray',
                       style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
                         color: ScratchPalette.inkDark,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 3),
-                const Text(
-                  'Tap or drag any block onto the proof canvas.',
-                  style:
-                      TextStyle(fontSize: 12, color: ScratchPalette.inkMuted),
+                Text(
+                  widget.compactMode
+                      ? 'Tap a block to add it.'
+                      : 'Tap or drag a block onto the canvas.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: ScratchPalette.inkMuted,
+                  ),
                 ),
                 if (showSharedTarget) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 9),
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: ScratchPalette.surfaceMuted,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: ScratchPalette.borderLight),
                     ),
@@ -255,7 +269,7 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           'Apply to:',
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             color: ScratchPalette.inkMuted,
                           ),
                         ),
@@ -274,20 +288,18 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                     ),
                   ),
                 ],
-                if (tactics.contains(TacticKind.rw) &&
-                    lv.allowedRules.length > 6) ...[
-                  const SizedBox(height: 8),
+                if (showSearch) ...[
+                  const SizedBox(height: 9),
                   TextField(
                     controller: _searchCtrl,
                     decoration: InputDecoration(
-                      hintText:
-                          'Filter ${lv.allowedRules.length} unlocked theorems...',
-                      prefixIcon: const Icon(Icons.search, size: 17),
+                      hintText: 'Search theorems...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 17),
                       suffixIcon: _searchCtrl.text.isEmpty
                           ? null
                           : IconButton(
-                              tooltip: 'Clear filter',
-                              icon: const Icon(Icons.clear, size: 16),
+                              tooltip: 'Clear search',
+                              icon: const Icon(Icons.clear_rounded, size: 16),
                               onPressed: () => setState(_searchCtrl.clear),
                             ),
                     ),
@@ -313,8 +325,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'rfl',
                           label: 'rfl',
                           subtitle: isTutorialStart
-                              ? 'Start here — click or drag!'
-                              : 'both sides match!',
+                              ? 'Start here'
+                              : 'both sides match',
                           highlight: isTutorialStart,
                           dragNodeBuilder: () =>
                               StepNode(uid: TreeOps.nextUid(), kind: 'rfl'),
@@ -379,7 +391,7 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                 ],
                 if (hasBranching) ...[
                   const SectionHeader(
@@ -446,7 +458,7 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                 ],
                 if (hasLogic) ...[
                   const SectionHeader(
@@ -581,17 +593,18 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                 ],
                 if (tactics.contains(TacticKind.rw))
                   PaletteRewriteSection(
                     vm: vm,
                     level: lv,
-                    snapshot: snap,
+                    filteredAssumptions: filteredAssumptions,
                     rules: rules,
                     filteredRules: filteredRules,
                     search: search,
                     targetHyp: targetHyp,
+                    compactMode: widget.compactMode,
                     onSnap: _snap,
                   ),
               ],

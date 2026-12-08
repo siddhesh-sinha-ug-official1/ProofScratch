@@ -3,9 +3,9 @@
     "short_name": "ProofScratch",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#1D5FD6",
+    "background_color": "#F3F6FC",
     "theme_color": "#1D5FD6",
-    "description": "Scratch-style interlocking block theorem prover backed by the real Lean 4 kernel.",
+    "description": "Visual block-based theorem proving verified live by Lean 4.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

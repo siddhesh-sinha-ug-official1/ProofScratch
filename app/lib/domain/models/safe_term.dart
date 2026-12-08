@@ -32,6 +32,35 @@ sealed class SafeTerm {
     'def',
     'lemma',
     'axiom',
+    'forall',
+    'exists',
+    'class',
+    'instance',
+    'structure',
+    'inductive',
+    'section',
+    'end',
+    'namespace',
+    'open',
+    'import',
+    'calc',
+    'syntax',
+    'macro',
+    'set_option',
+    'at',
+    'using',
+    'mut',
+    'return',
+    'for',
+    'while',
+    'repeat',
+    'try',
+    'catch',
+    'finally',
+    'variable',
+    'universe',
+    'abbrev',
+    'example',
     'Type',
     'Prop',
     'Sort',
@@ -59,16 +88,35 @@ sealed class SafeTerm {
 
   static final RegExp _wsRe = RegExp(r'\s+');
   static final RegExp _tokenRe = RegExp(
-    r'^(?:\(|\)|[+*\^•∩∪-]|[A-Za-z_\u0370-\u03FF][A-Za-z0-9_\u0370-\u03FF'
+    r'\(|\)|[+*\^•∩∪-]'
+    r'|[A-Za-z_\u0391-\u03A1\u03A3-\u03A9\u03B1-\u03C9]'
+    r'[A-Za-z0-9_\u0391-\u03A1\u03A3-\u03A9\u03B1-\u03C9'
     "'"
-    r']*|\d+)',
+    r']*'
+    r'|\d+',
   );
   static final RegExp _digitsOnlyRe = RegExp(r'^\d+$');
   static final RegExp _safeIdentRe = RegExp(
-    r'^[A-Za-z_\u0370-\u03FF][A-Za-z0-9_\u0370-\u03FF'
+    r'^[A-Za-z_\u0391-\u03A1\u03A3-\u03A9\u03B1-\u03C9]'
+    r'[A-Za-z0-9_\u0391-\u03A1\u03A3-\u03A9\u03B1-\u03C9'
     "'"
     r']*$',
   );
+
+  static bool _isValidAtomToken(String t) {
+    if (t.isEmpty || t.length > maxIdentLen) return false;
+    if (_digitsOnlyRe.hasMatch(t)) {
+      final val = int.tryParse(t);
+      return val != null && val >= 0 && val <= maxNumericLit;
+    }
+    return _safeIdentRe.hasMatch(t) && !reservedKeywords.contains(t);
+  }
+
+  static bool _isValidAppHead(String h) {
+    if (h.isEmpty || h.length > maxIdentLen) return false;
+    if (operatorHeads.contains(h)) return true;
+    return _safeIdentRe.hasMatch(h) && !reservedKeywords.contains(h);
+  }
 
   /// Matches Lean's `isSafeIdent` (`<= 64` chars, alpha/underscore/Greek start).
   static bool isSafeIdent(String raw) {
@@ -129,7 +177,7 @@ sealed class SafeTerm {
     if (raw is SafeTerm) return raw;
     if (raw is String) {
       final t = raw.trim();
-      if (t.isEmpty || t.length > maxIdentLen) return null;
+      if (!_isValidAtomToken(t)) return null;
       return SafeAtom(t);
     }
     if (raw is int) {
@@ -140,7 +188,7 @@ sealed class SafeTerm {
       final atomRaw = raw['atom'];
       if (atomRaw is String) {
         final t = atomRaw.trim();
-        if (t.isEmpty || t.length > maxIdentLen) return null;
+        if (!_isValidAtomToken(t)) return null;
         return SafeAtom(t);
       }
       if (atomRaw is int) {
@@ -150,7 +198,7 @@ sealed class SafeTerm {
       final rawHead = raw['head'] ?? raw['op'];
       if (rawHead is! String) return null;
       final head = rawHead.trim();
-      if (head.isEmpty || head.length > maxIdentLen) return null;
+      if (!_isValidAppHead(head)) return null;
       final rawArgs = raw['args'];
       if (rawArgs != null && rawArgs is! List<dynamic>) return null;
       final parsedArgs = <SafeTerm>[];
@@ -178,25 +226,31 @@ sealed class SafeTerm {
         i = wsMatch.end;
         continue;
       }
-      final sub = input.substring(i);
-      final tokMatch = _tokenRe.firstMatch(sub);
-      if (tokMatch == null || tokMatch.start != 0) {
+      final tokMatch = _tokenRe.matchAsPrefix(input, i);
+      if (tokMatch == null) {
         throw FormatException(
-            'Unexpected character "${input[i]}" at position $i');
+          'Unexpected character "${input[i]}" at position $i',
+        );
       }
       final tok = tokMatch.group(0)!;
       if (_digitsOnlyRe.hasMatch(tok)) {
         final val = int.tryParse(tok);
         if (val == null || val > maxNumericLit) {
           throw FormatException(
-              'Numeric literal "$tok" exceeds max ($maxNumericLit)');
+            'Numeric literal "$tok" exceeds max ($maxNumericLit)',
+          );
         }
       } else if (tok.length > maxIdentLen) {
         throw FormatException(
-            'Identifier "$tok" exceeds max length ($maxIdentLen)');
+          'Identifier "$tok" exceeds max length ($maxIdentLen)',
+        );
+      } else if (_safeIdentRe.hasMatch(tok) && reservedKeywords.contains(tok)) {
+        throw FormatException(
+          'Reserved keyword "$tok" is not allowed in expressions',
+        );
       }
       tokens.add(tok);
-      i += tok.length;
+      i = tokMatch.end;
     }
     return tokens;
   }

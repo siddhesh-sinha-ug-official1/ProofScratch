@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../domain/models/game_models.dart';
 import '../../../../domain/models/step_node.dart';
 import '../../../core/theme.dart';
 import '../view_models/proof_app_view_model.dart';
@@ -18,17 +19,19 @@ class TermDialogResult {
   final List<SafeTerm>? parsedArgs;
 }
 
-/// Interactive Scratch-style expression / argument / `have` / `intro` dialog.
-/// Owns its [TextEditingController] lifecycle inside [State] so dialog pop
-/// animations never hit "TextEditingController used after being disposed".
+/// Interactive expression / argument / `have` / `intro` dialog.
+/// Owns its controllers and [FocusNode] inside [State] so dialog pop
+/// animations never access disposed controllers.
 Future<TermDialogResult?> showTermInputDialog({
   required BuildContext context,
   required String title,
   required String subtitle,
   required ProofAppViewModel vm,
+  StateSnapshot? snapshot,
   String? statementBanner,
   String initialValue = '',
   String hintText = 'e.g. a + b or h',
+  String submitLabel = 'Add Block',
   bool allowEmpty = false,
   bool multiArgMode = false,
   bool binderOnlyMode = false,
@@ -46,8 +49,10 @@ Future<TermDialogResult?> showTermInputDialog({
       subtitle: subtitle,
       statementBanner: statementBanner,
       vm: vm,
+      snapshot: snapshot,
       initialValue: initialValue,
       hintText: hintText,
+      submitLabel: submitLabel,
       allowEmpty: allowEmpty,
       multiArgMode: multiArgMode,
       binderOnlyMode: binderOnlyMode,
@@ -66,9 +71,11 @@ class _TermInputDialog extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.vm,
+    this.snapshot,
     this.statementBanner,
     required this.initialValue,
     required this.hintText,
+    required this.submitLabel,
     required this.allowEmpty,
     required this.multiArgMode,
     required this.binderOnlyMode,
@@ -84,8 +91,10 @@ class _TermInputDialog extends StatefulWidget {
   final String subtitle;
   final String? statementBanner;
   final ProofAppViewModel vm;
+  final StateSnapshot? snapshot;
   final String initialValue;
   final String hintText;
+  final String submitLabel;
   final bool allowEmpty;
   final bool multiArgMode;
   final bool binderOnlyMode;
@@ -104,6 +113,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
   late final TextEditingController _exprCtrl;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _ruleFilterCtrl;
+  final FocusNode _exprFocus = FocusNode();
 
   @override
   void initState() {
@@ -115,6 +125,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
 
   @override
   void dispose() {
+    _exprFocus.dispose();
     _exprCtrl.dispose();
     _nameCtrl.dispose();
     _ruleFilterCtrl.dispose();
@@ -122,7 +133,8 @@ class _TermInputDialogState extends State<_TermInputDialog> {
   }
 
   /// Inserts [tok] at the active cursor selection without injecting a stray
-  /// space before `)` or after `(`.
+  /// space before `)` or after `(`, then restores keyboard focus to the field
+  /// so pressing Enter submits immediately.
   void _insertToken(String tok) {
     final text = _exprCtrl.text;
     final sel = _exprCtrl.selection;
@@ -152,6 +164,32 @@ class _TermInputDialogState extends State<_TermInputDialog> {
         selection: TextSelection.collapsed(offset: cursorOffset),
       );
     });
+    _exprFocus.requestFocus();
+  }
+
+  String _diagnoseExprFailure(String trimmed) {
+    var depth = 0;
+    for (var i = 0; i < trimmed.length; i++) {
+      final ch = trimmed[i];
+      if (ch == '(') {
+        depth++;
+      } else if (ch == ')') {
+        depth--;
+        if (depth < 0) {
+          return 'Extra closing ")" found. Check matching parentheses.';
+        }
+      }
+    }
+    if (depth > 0) {
+      return 'Unclosed "(" found. Add $depth closing ")".';
+    }
+    if (trimmed.contains('()')) {
+      return 'Empty parentheses "()" are not a valid term.';
+    }
+    if (trimmed.contains(':=') || trimmed.contains('=')) {
+      return 'Enter a proof term or expression rather than an equation ("=" or ":=").';
+    }
+    return 'Could not parse term. Check parentheses, spacing, or unsupported symbols.';
   }
 
   ({
@@ -190,7 +228,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
           valid: false,
           preview: null,
           error:
-              'Use a single valid variable name (letters, digits, _, \', Greek — no leading _ or Lean keywords like rfl/sorry).',
+              'Use a single variable name (letters, digits, _, \', or Greek; no leading _ or Lean keywords like rfl/sorry).',
           binderError: binderError,
           expr: null,
           args: null,
@@ -212,14 +250,13 @@ class _TermInputDialogState extends State<_TermInputDialog> {
         return (
           valid: false,
           preview: null,
-          error: 'Check parentheses, spacing, limits, or unsupported symbols.',
+          error: _diagnoseExprFailure(trimmed),
           binderError: binderError,
           expr: null,
           args: null,
         );
       }
-      final joined =
-          args.map((a) => a.format(parenthesize: true)).join('  ·  ');
+      final joined = args.map((a) => a.format(parenthesize: true)).join(' · ');
       return (
         valid: binderError == null,
         preview: '${args.length} arg${args.length == 1 ? '' : 's'}: $joined',
@@ -235,7 +272,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
       return (
         valid: false,
         preview: null,
-        error: 'Check parentheses, spacing, limits, or unsupported symbols.',
+        error: _diagnoseExprFailure(trimmed),
         binderError: binderError,
         expr: null,
         args: null,
@@ -266,7 +303,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final snap = widget.vm.activeSnapshot;
+    final snap = widget.snapshot ?? widget.vm.activeSnapshot;
     final lv = widget.vm.activeLevel;
     final pack = widget.vm.activePack;
     final rules = widget.vm.ruleMap;
@@ -295,7 +332,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
     return AlertDialog(
       title: Text(
         widget.title,
-        style: const TextStyle(fontWeight: FontWeight.w800),
+        style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       content: SizedBox(
         width: 560,
@@ -316,19 +353,17 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                 const SizedBox(height: 8),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(9),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
+                    color: ScratchPalette.surfaceMuted,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: ScratchPalette.motionFill.withValues(alpha: 0.35),
-                    ),
+                    border: Border.all(color: ScratchPalette.borderLight),
                   ),
                   child: SelectableText(
                     widget.statementBanner!,
                     style: mathMonoStyle.copyWith(
                       fontSize: 12.5,
-                      color: ScratchPalette.motionBorder,
+                      color: ScratchPalette.inkDark,
                     ),
                   ),
                 ),
@@ -349,15 +384,21 @@ class _TermInputDialogState extends State<_TermInputDialog> {
               const SizedBox(height: 10),
               TextField(
                 controller: _exprCtrl,
+                focusNode: _exprFocus,
                 autofocus: true,
                 style: mathMonoStyle.copyWith(fontSize: 14),
                 decoration: InputDecoration(
                   hintText: widget.hintText,
-                  suffixIcon: IconButton(
-                    tooltip: 'Clear',
-                    icon: const Icon(Icons.clear, size: 18),
-                    onPressed: () => setState(_exprCtrl.clear),
-                  ),
+                  suffixIcon: _exprCtrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                          onPressed: () {
+                            setState(_exprCtrl.clear);
+                            _exprFocus.requestFocus();
+                          },
+                        ),
                 ),
                 onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _submit(),
@@ -368,8 +409,8 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                   children: [
                     Icon(
                       validation.error == null
-                          ? Icons.check_circle_outline
-                          : Icons.error_outline,
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.error_outline_rounded,
                       size: 16,
                       color: validation.error == null
                           ? ScratchPalette.finishFill
@@ -378,7 +419,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        validation.error ?? (validation.preview ?? 'Valid!'),
+                        validation.error ?? (validation.preview ?? 'Ready'),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -419,12 +460,16 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                     for (final h in snap.assumptions)
                       ActionChip(
                         backgroundColor: ScratchPalette.assumptionFill
-                            .withValues(alpha: 0.12),
+                            .withValues(alpha: 0.1),
+                        side: BorderSide(
+                          color: ScratchPalette.assumptionFill
+                              .withValues(alpha: 0.28),
+                        ),
                         tooltip: '${h.name} : ${h.prop}',
                         label: Text(
                           h.name,
-                          style: mathMonoStyle.copyWith(
-                            fontSize: 12.5,
+                          style: mathMonoBoldStyle.copyWith(
+                            fontSize: 12.2,
                             color: ScratchPalette.assumptionBorder,
                           ),
                         ),
@@ -463,7 +508,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                       '${visibleRules.length} shown',
                       style: const TextStyle(
                         fontSize: 11,
-                        color: ScratchPalette.inkMuted,
+                        color: ScratchPalette.inkSubtle,
                       ),
                     ),
                   ],
@@ -472,8 +517,8 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                   TextField(
                     controller: _ruleFilterCtrl,
                     decoration: const InputDecoration(
-                      hintText: 'Search all unlocked theorems...',
-                      prefixIcon: Icon(Icons.search, size: 16),
+                      hintText: 'Search unlocked theorems...',
+                      prefixIcon: Icon(Icons.search_rounded, size: 16),
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -498,13 +543,17 @@ class _TermInputDialogState extends State<_TermInputDialog> {
                       for (final r in visibleRules)
                         ActionChip(
                           backgroundColor:
-                              ScratchPalette.motionFill.withValues(alpha: 0.1),
+                              ScratchPalette.brandInk.withValues(alpha: 0.08),
+                          side: BorderSide(
+                            color:
+                                ScratchPalette.brandInk.withValues(alpha: 0.25),
+                          ),
                           tooltip: rules[r]?.statement ?? r,
                           label: Text(
                             r,
-                            style: mathMonoStyle.copyWith(
+                            style: mathMonoBoldStyle.copyWith(
                               fontSize: 12,
-                              color: ScratchPalette.motionBorder,
+                              color: ScratchPalette.brandInk,
                             ),
                           ),
                           onPressed: () => _insertToken(r),
@@ -523,7 +572,7 @@ class _TermInputDialogState extends State<_TermInputDialog> {
         ),
         FilledButton(
           onPressed: validation.valid ? _submit : null,
-          child: const Text('Snap Block'),
+          child: Text(widget.submitLabel),
         ),
       ],
     );
@@ -543,9 +592,9 @@ class _ChipSectionTitle extends StatelessWidget {
         text,
         style: const TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           letterSpacing: 0.5,
-          color: ScratchPalette.inkMuted,
+          color: ScratchPalette.inkSubtle,
         ),
       ),
     );
