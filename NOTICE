@@ -3,31 +3,30 @@ Copyright 2026 ProofScratch Contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-===========================================================================
-Upstream & Third-Party Attribution (Apache-2.0 Section 4)
-===========================================================================
+Third-Party Components and Notices:
 
 1. Natural Number Game 4 (NNG4)
-   Repository: https://github.com/leanprover-community/NNG4
+   https://github.com/leanprover-community/NNG4
    Authors: Kevin Buzzard, Jon Eugster, and NNG4 contributors
    License: Apache License, Version 2.0
-   Notice: ProofScratch's 9-world Peano arithmetic curriculum, theorem names,
-   and progressive unlock sequence in lean/ProofScratch/Packs/NNG4.lean are
-   adapted from NNG4 for a standalone, zero-Mathlib Lean 4.33.1 block-proving
-   engine.
+   The 9-world Peano arithmetic curriculum and progressive unlock structure
+   in lean/ProofScratch/Packs/NNG4.lean are adapted from NNG4.
 
-2. Lean 4 Theorem Prover
-   Repository: https://github.com/leanprover/lean4
+2. Lean 4
+   https://github.com/leanprover/lean4
    Authors: Leonardo de Moura, Sebastian Ullrich, the Lean FRO, and contributors
    License: Apache License, Version 2.0
-   Notice: ProofScratch embeds and invokes the Lean 4.33.1 elaborator and
-   kernel API (`Lean.Meta`, `Lean.Elab`, `Lean.addDecl`, `Lean.collectAxioms`)
-   for genuine kernel verification of all proofs.
+   Standalone desktop and container distributions bundle the Lean 4.33.1
+   runtime libraries and minimal Init sysroot.
 
-3. DejaVu Fonts (v2.37)
-   Repository: https://github.com/dejavu-fonts/dejavu-fonts
+3. Flutter
+   https://github.com/flutter/flutter
+   License: BSD-3-Clause
+   Compiled desktop and web distributions bundle the Flutter 3.50.1 runtime.
+
+4. DejaVu Fonts (v2.37)
+   https://github.com/dejavu-fonts/dejavu-fonts
    License: Bitstream Vera Fonts Copyright / Arev Fonts Copyright / Public Domain
-   Notice: Bundled offline in `app/assets/fonts/` (`DejaVuSans`, `DejaVuSansMono`)
-   for complete air-gapped Unicode mathematics glyph coverage (`⊢`, `ℕ`, `ℝ`,
-   `→`, `←`, `∀`, `∃`, `∪`, `∩`, `⌫`). Full font license text is included at
-   `app/assets/fonts/DEJAVU_LICENSE.txt`.
+   Bundled in app/assets/fonts/ (DejaVuSans and DejaVuSansMono) for offline
+   Unicode mathematics rendering. Full license text is located at
+   app/assets/fonts/DEJAVU_LICENSE.txt.
