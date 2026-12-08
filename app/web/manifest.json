@@ -1,0 +1,35 @@
+{
+    "name": "ProofScratch",
+    "short_name": "ProofScratch",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#1D5FD6",
+    "theme_color": "#1D5FD6",
+    "description": "Scratch-style interlocking block theorem prover backed by the real Lean 4 kernel.",
+    "orientation": "any",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

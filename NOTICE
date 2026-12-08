@@ -1,0 +1,25 @@
+ProofScratch
+Copyright 2026 ProofScratch Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+===========================================================================
+Upstream & Third-Party Attribution (Apache-2.0 Section 4)
+===========================================================================
+
+1. Natural Number Game 4 (NNG4)
+   Repository: https://github.com/leanprover-community/NNG4
+   Authors: Kevin Buzzard, Jon Eugster, and NNG4 contributors
+   License: Apache License, Version 2.0
+   Notice: ProofScratch's 9-world Peano arithmetic curriculum, theorem names,
+   and progressive unlock sequence in lean/ProofScratch/Packs/NNG4.lean are
+   adapted from NNG4 for a standalone, zero-Mathlib Lean 4.33.1 block-proving
+   engine.
+
+2. Lean 4 Theorem Prover
+   Repository: https://github.com/leanprover/lean4
+   Authors: Leonardo de Moura, Sebastian Ullrich, the Lean FRO, and contributors
+   License: Apache License, Version 2.0
+   Notice: ProofScratch embeds and invokes the Lean 4.33.1 elaborator and
+   kernel API (`Lean.Meta`, `Lean.Elab`, `Lean.addDecl`, `Lean.collectAxioms`)
+   for genuine kernel verification of all proofs.

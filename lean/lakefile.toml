@@ -1,0 +1,11 @@
+name = "proofscratch"
+version = "0.1.0"
+defaultTargets = ["ProofScratch", "proofscratch-engine"]
+
+[[lean_lib]]
+name = "ProofScratch"
+
+[[lean_exe]]
+name = "proofscratch-engine"
+root = "ProofScratch.Main"
+supportInterpreter = true
