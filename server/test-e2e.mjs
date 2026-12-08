@@ -31,9 +31,9 @@ const app = (head, ...args) => ({ head, args });
 const bin = (op, a, b) => ({ op, args: [a, b] });
 const un = (op, a) => ({ op, args: [a] });
 
-// Complete canonical Scratch-block proofs for ALL 158 levels across all 5 Games (25 Worlds)
+// Canonical block proofs for all 158 levels across 5 packs (25 worlds).
 const ALL_SOLUTIONS = {
-  // ==================== PACK 1: NNG4 (9 Worlds, 78 Levels) ====================
+  // Pack 1: Natural Number Game 4 (9 worlds, 78 levels)
   'nng4/tutorial/1': [rfl()],
   'nng4/tutorial/2': [rw('h'), rfl()],
   'nng4/tutorial/3': [rw('two_eq_succ_one'), rw('one_eq_succ_zero'), rfl()],
@@ -226,7 +226,7 @@ const ALL_SOLUTIONS = {
   ],
   'nng4/adv_multiplication/10': [apply(app('mul_left_cancel', 'a', 'b', 'ha', '1')), rw('mul_one'), exact('h')],
 
-  // ==================== PACK 2: SET THEORY GAME (5 Worlds, 24 Levels) ====================
+  // Pack 2: Set Theory Game (5 worlds, 24 levels)
   'set_theory/subset/1': [exact('h')],
   'set_theory/subset/2': [intro('x'), intro('h'), exact('h')],
   'set_theory/subset/3': [intro('x'), intro('hx'), apply('h2'), apply('h1'), exact('hx')],
@@ -313,7 +313,7 @@ const ALL_SOLUTIONS = {
     ]),
   ],
 
-  // ==================== PACK 3: A LEAN INTRO TO LOGIC (4 Worlds, 20 Levels) ====================
+  // Pack 3: A Lean Intro to Logic (4 worlds, 20 levels)
   'logic/logic_imp/1': [intro('h'), exact('h')],
   'logic/logic_imp/2': [intro('hp'), intro('hq'), exact('hp')],
   'logic/logic_imp/3': [intro('hp'), intro('hpq'), apply('hpq'), exact('hp')],
@@ -341,7 +341,7 @@ const ALL_SOLUTIONS = {
   'logic/logic_neg/4': [intro('h'), ctor([intro('hp'), apply('h'), left(), exact('hp')], [intro('hq'), apply('h'), right(), exact('hq')])],
   'logic/logic_neg/5': [intro('h'), apply('prop_by_contra'), exact('h')],
 
-  // ==================== PACK 4: LINEAR ALGEBRA (4 Worlds, 22 Levels) ====================
+  // Pack 4: Linear Algebra Game (4 worlds, 22 levels)
   'linalg/vector_spaces/1': [rfl()],
   'linalg/vector_spaces/2': [rw('vadd_zero'), rfl()],
   'linalg/vector_spaces/3': [rw('vadd_comm'), rw('vadd_zero'), rfl()],
@@ -363,7 +363,15 @@ const ALL_SOLUTIONS = {
 
   'linalg/linear_maps/1': [apply(app('vec_zero_unique', app('applyMap', 'f', '0'), app('applyMap', 'f', '0'))), rwRev('map_add'), rw('vadd_zero'), rfl()],
   'linalg/linear_maps/2': [apply(app('vec_neg_unique', app('applyMap', 'f', 'v'), app('applyMap', 'f', un('-', 'v')))), rwRev('map_add'), rw('vadd_neg'), rw('linmap_zero'), rfl()],
-  'linalg/linear_maps/3': [exact(app('linmap_zero', 'f'))],
+  'linalg/linear_maps/3': [
+    rw('inKer_iff'),
+    rwAt('inKer_iff', 'hv'),
+    rw('linmap_neg'),
+    rw('hv'),
+    apply(app('vec_zero_unique', '0', un('-', '0'))),
+    rw('vadd_neg'),
+    rfl(),
+  ],
   'linalg/linear_maps/4': [rw('map_add'), rw('hu'), rw('hv'), rw('vadd_zero'), rfl()],
   'linalg/linear_maps/5': [rw('map_smul'), rw('hv'), rw('smul_zero_vec'), rfl()],
 
@@ -376,7 +384,7 @@ const ALL_SOLUTIONS = {
     rw('h'), rw('ortho_symm', { args: ['u', 'v', 'h'] }), rw('sadd_zero'), rw('zero_sadd'), rfl(),
   ],
 
-  // ==================== PACK 5: REAL ANALYSIS (3 Worlds, 14 Levels) ====================
+  // Pack 5: Real Analysis Game (3 worlds, 14 levels)
   'real_analysis/inequalities/1': [exact(app('rle_refl', 'x'))],
   'real_analysis/inequalities/2': [exact(app('rle_trans', 'h1', 'h2'))],
   'real_analysis/inequalities/3': [exact(app('rle_antisymm', 'h1', 'h2'))],
@@ -435,83 +443,26 @@ const ALL_SOLUTIONS = {
   ],
 };
 
-async function run() {
-  const pool = new WorkerPool({ size: 2, requestTimeoutMs: 6000 });
-  const t0 = Date.now();
-  await pool.start();
-  const status = pool.getStatus();
-  console.log(`WorkerPool ready in ${Date.now() - t0}ms (size=${status.poolSize}, Lean ${status.leanVersion})`);
-
-  const packsResp = await pool.send({ cmd: 'packs' }, { timeoutMs: 25000 });
-  assert.equal(packsResp.ok, true);
-  assert.equal(packsResp.packs.length, 5);
-
-  const allLevels = [];
-  for (const p of packsResp.packs) {
-    let pCount = 0;
-    for (const w of p.worlds) {
-      for (const lvl of w.levels) {
-        allLevels.push({ pack: p, world: w, lvl });
-        pCount++;
-      }
-    }
-    console.log(`  Pack "${p.id}": ${p.worlds.length} worlds, ${pCount} levels`);
+function appendPeekSection(sections, pack, res, theoremName) {
+  const openNs = Array.isArray(pack.openNamespaces) && pack.openNamespaces.length > 0
+    ? `open ${pack.openNamespaces.join(' ')}`
+    : '';
+  const uniqueHeader = res.leanTheoremHeader.replace(/^theorem\s+\S+/, `theorem ${theoremName}`);
+  sections.push(`section ${theoremName}_sec`);
+  if (openNs) sections.push(openNs);
+  sections.push(uniqueHeader);
+  for (const line of res.leanProofLines) {
+    sections.push(line);
   }
-  assert.equal(allLevels.length, 158, `Expected 158 levels across 5 packs, got ${allLevels.length}`);
+  sections.push(`end ${theoremName}_sec`);
+  sections.push('');
+}
 
-  console.log('\n--- Verifying ALL 158 Levels Through Live Lean 4.33.1 Kernel ---');
-  let totalMs = 0;
-  let maxMs = 0;
-  const failures = [];
-  const peekSections = ['import ProofScratch', ''];
-  let peekIdx = 0;
-  for (const { pack, world, lvl } of allLevels) {
-    const key = `${pack.id}/${world.id}/${lvl.id}`;
-    const steps = ALL_SOLUTIONS[key];
-    assert.ok(steps, `Missing test solution for ${key}`);
-
-    const s0 = Date.now();
-    const res = await pool.send({
-      cmd: 'eval',
-      packId: pack.id,
-      worldId: world.id,
-      levelId: lvl.id,
-      steps,
-    });
-    const dt = Date.now() - s0;
-    totalMs += dt;
-    if (dt > maxMs) maxMs = dt;
-
-    if (!res.ok || res.errors.length > 0 || res.goals.length > 0 || res.sorryCount !== 0 || !res.kernelVerified || !res.solved) {
-      failures.push({ key, errors: res.errors, goals: res.goals, assumps: res.assumptions, branches: Object.fromEntries(Object.entries(res.branches || {}).map(([k, v]) => [k, { label: v.label, solved: v.solved, err: v.error?.friendly, assumps: v.initial?.assumptions?.map(a => a.name) }])) });
-    } else {
-      peekIdx += 1;
-      const openNs = Array.isArray(pack.openNamespaces) && pack.openNamespaces.length > 0
-        ? `open ${pack.openNamespaces.join(' ')}`
-        : '';
-      const uniqueHeader = res.leanTheoremHeader.replace(/^theorem\s+\S+/, `theorem peek_${peekIdx}`);
-      peekSections.push(`section Peek_${peekIdx}`);
-      if (openNs) peekSections.push(openNs);
-      peekSections.push(uniqueHeader);
-      for (const line of res.leanProofLines) {
-        peekSections.push(line);
-      }
-      peekSections.push(`end Peek_${peekIdx}`);
-      peekSections.push('');
-    }
-  }
-  if (failures.length > 0) {
-    console.error(`FAILED ${failures.length}/158 levels:`);
-    for (const f of failures) console.error(JSON.stringify(f));
-    process.exit(1);
-  }
-  console.log(`PASS ALL 158/158 LEVELS! (avg ${(totalMs / 158).toFixed(1)}ms/level, max ${maxMs}ms, total ${totalMs}ms)`);
-
-  // Compile ALL 158/158 exported Peek Lean proofs in core Lean 4.33.1
+function compilePeekSections(sections, filename) {
   const peekDir = mkdtempSync(path.join(CACHE_TMP, 'peek-'));
-  const peekFile = path.join(peekDir, 'PeekAll158.lean');
+  const peekFile = path.join(peekDir, filename);
   try {
-    writeFileSync(peekFile, peekSections.join('\n'), 'utf8');
+    writeFileSync(peekFile, sections.join('\n'), 'utf8');
     const { leanExe } = resolveLeanPaths();
     const p0 = Date.now();
     execFileSync(leanExe, [peekFile], {
@@ -519,81 +470,227 @@ async function run() {
       stdio: 'pipe',
       timeout: 60000,
     });
-    console.log(`PASS ALL 158/158 EXPORTED PEEK LEAN PROOFS COMPILED CLEANLY (${Date.now() - p0}ms)`);
+    return Date.now() - p0;
   } catch (err) {
     const out = err.stdout?.toString('utf8') || '';
     const errOut = err.stderr?.toString('utf8') || '';
-    console.error('PEEK LEAN COMPILATION FAILED:\n', out.slice(0, 4000), '\n', errOut.slice(0, 4000));
-    process.exit(1);
+    throw new Error(`Peek Lean compilation failed (${filename}):\n${out.slice(0, 4000)}\n${errOut.slice(0, 4000)}`);
   } finally {
     rmSync(peekDir, { recursive: true, force: true });
   }
-
-  // Mastery gates + Anti-cheat + Anti-leak + Progressive Unlock + DoS Negative Checks
-  const l4NoRev = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 4, steps: ALL_SOLUTIONS['nng4/tutorial/3'] });
-  assert.equal(l4NoRev.kernelVerified, true);
-  assert.equal(l4NoRev.solved, false);
-  assert.ok(l4NoRev.masteryNudge?.includes('←'));
-
-  const l6NoArg = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 6, steps: ALL_SOLUTIONS['nng4/tutorial/5'] });
-  assert.equal(l6NoArg.kernelVerified, true);
-  assert.equal(l6NoArg.solved, false);
-
-  const selfLeak = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'addition', levelId: 1, steps: [exact(app('zero_add', 'n'))] });
-  assert.ok(selfLeak.errors.length > 0 && selfLeak.solved === false);
-
-  // NNG4 algorithm/4 & algorithm/5 must block 1-click succ_inj / succ_ne_zero cheats
-  const alg4Cheat = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'algorithm', levelId: 4, steps: [exact(app('succ_inj', 'h'))] });
-  assert.equal(alg4Cheat.solved, false);
-  assert.ok(alg4Cheat.errors.length > 0, 'algorithm/4 must reject succ_inj cheat');
-
-  const alg5Cheat = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'algorithm', levelId: 5, steps: [exact(app('succ_ne_zero', 'a', 'h'))] });
-  assert.equal(alg5Cheat.solved, false);
-  assert.ok(alg5Cheat.errors.length > 0, 'algorithm/5 must reject succ_ne_zero cheat');
-
-  // intro rfl must be rejected as an unsafe reserved keyword binder
-  const introRfl = await pool.send({ cmd: 'eval', packId: 'logic', worldId: 'logic_imp', levelId: 1, steps: [intro('rfl')] });
-  assert.equal(introRfl.solved, false);
-  assert.ok(introRfl.errors.length > 0, 'intro rfl must be rejected');
-
-  // RealAnalysis sequences/1 must reject late-level rule rsub_add_cancel_eq
-  const raEarlyLeak = await pool.send({ cmd: 'eval', packId: 'real_analysis', worldId: 'sequences', levelId: 1, steps: [intro('ε'), intro('hε'), use('0'), intro('n'), intro('hn'), rw('rsub_add_cancel_eq')] });
-  assert.equal(raEarlyLeak.solved, false);
-  assert.ok(raEarlyLeak.errors.length > 0, 'real_analysis/sequences/1 must reject late rules');
-
-  // SetTheory demorgan/2 must have compl_union registered (no ghost rule)
-  const setDemorgan2 = packsResp.packs.find((p) => p.id === 'set_theory');
-  assert.ok(setDemorgan2.rules.some((r) => r.id === 'compl_union'), 'compl_union must be registered in setRules');
-  assert.ok(setDemorgan2.rules.some((r) => r.id === 'compl_inter'), 'compl_inter must be registered in setRules');
-  assert.ok(setDemorgan2.rules.some((r) => r.id === 'inter_union_distrib'), 'inter_union_distrib must be registered in setRules');
-
-  // >64 blocks rejected cleanly & missing packId rejected cleanly
-  const tooMany = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: Array.from({ length: 65 }, () => rfl()) });
-  assert.equal(tooMany.ok, false, '>64 step blocks must return ok:false');
-
-  const missingPack = await pool.send({ cmd: 'eval', worldId: 'tutorial', levelId: 1, steps: [] });
-  assert.equal(missingPack.ok, false, 'missing packId must return ok:false without silent fallback');
-
-  const iso = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'addition', levelId: 1, steps: [ind('n', [rfl()], [rw('add_succ'), rw('hd'), rfl()])] });
-  assert.equal(iso.branches['0.b0'].solved, false);
-  assert.equal(iso.branches['0.b1'].solved, true);
-  console.log('PASS Mastery gates, anti-cheat, anti-leak, progressive unlocks, DoS caps & branch isolation');
-
-  // Crash recovery
-  const oldPid = pool.workers[0].proc.pid;
-  pool.workers[0].proc.kill('SIGKILL');
-  await new Promise((r) => setTimeout(r, 500));
-  const afterCrash = await pool.workers[0].send({ cmd: 'eval', packId: 'real_analysis', worldId: 'limit_laws', levelId: 4, steps: ALL_SOLUTIONS['real_analysis/limit_laws/4'] });
-  assert.equal(afterCrash.solved, true);
-  assert.equal(afterCrash.kernelVerified, true);
-  assert.notEqual(pool.workers[0].proc.pid, oldPid);
-  console.log(`PASS Crash recovery verified (${oldPid} -> ${pool.workers[0].proc.pid})`);
-
-  pool.shutdown();
-  console.log('\n=== ALL 158-LEVEL (5 GAMES, 25 WORLDS) E2E LEAN 4 KERNEL TESTS PASSED! ===');
 }
 
-run().catch((err) => {
+async function waitForWorkerRestart(worker, oldPid, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (worker.isReady && worker.proc && worker.proc.pid !== oldPid) {
+      const pong = await worker.send({ cmd: 'ping' }, { timeoutMs: 3000 });
+      if (pong?.ok === true && pong?.pong === true) {
+        return worker.proc.pid;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Worker #${worker.workerId} did not recover within ${timeoutMs}ms after SIGKILL (oldPid=${oldPid})`);
+}
+
+async function main() {
+  const pool = new WorkerPool({ size: 2, requestTimeoutMs: 6000 });
+  try {
+    const t0 = Date.now();
+    await pool.start();
+    const status = pool.getStatus();
+    console.log(`WorkerPool ready in ${Date.now() - t0}ms (size=${status.poolSize}, Lean ${status.leanVersion})`);
+
+    const packsResp = await pool.send({ cmd: 'packs' }, { timeoutMs: 25000 });
+    assert.equal(packsResp.ok, true);
+    assert.equal(packsResp.packs.length, 5);
+
+    const allLevels = [];
+    for (const p of packsResp.packs) {
+      let pCount = 0;
+      for (const w of p.worlds) {
+        for (const lvl of w.levels) {
+          allLevels.push({ pack: p, world: w, lvl });
+          pCount++;
+        }
+      }
+      console.log(`  Pack "${p.id}": ${p.worlds.length} worlds, ${pCount} levels`);
+    }
+    assert.equal(allLevels.length, 158, `Expected 158 levels across 5 packs, got ${allLevels.length}`);
+
+    console.log('\nVerifying 158 levels through Lean 4.33.1 kernel...');
+    let totalMs = 0;
+    let maxMs = 0;
+    const failures = [];
+    const peekSections = ['import ProofScratch', ''];
+    let peekIdx = 0;
+    for (const { pack, world, lvl } of allLevels) {
+      const key = `${pack.id}/${world.id}/${lvl.id}`;
+      const steps = ALL_SOLUTIONS[key];
+      assert.ok(steps, `Missing test solution for ${key}`);
+
+      const s0 = Date.now();
+      const res = await pool.send({
+        cmd: 'eval',
+        packId: pack.id,
+        worldId: world.id,
+        levelId: lvl.id,
+        steps,
+      });
+      const dt = Date.now() - s0;
+      totalMs += dt;
+      if (dt > maxMs) maxMs = dt;
+
+      if (!res.ok || res.errors.length > 0 || res.goals.length > 0 || res.sorryCount !== 0 || !res.kernelVerified || !res.solved) {
+        failures.push({
+          key,
+          errors: res.errors,
+          goals: res.goals,
+          assumps: res.assumptions,
+          branches: Object.fromEntries(
+            Object.entries(res.branches || {}).map(([k, v]) => [
+              k,
+              { label: v.label, solved: v.solved, err: v.error?.friendly, assumps: v.initial?.assumptions?.map((a) => a.name) },
+            ])
+          ),
+        });
+      } else {
+        peekIdx += 1;
+        appendPeekSection(peekSections, pack, res, `peek_${peekIdx}`);
+      }
+    }
+    if (failures.length > 0) {
+      for (const f of failures) console.error(JSON.stringify(f));
+      throw new Error(`Failed ${failures.length}/158 levels`);
+    }
+    console.log(`PASS 158/158 levels (avg ${(totalMs / 158).toFixed(1)}ms/level, max ${maxMs}ms, total ${totalMs}ms)`);
+
+    // Compile all 158 exported Peek Lean proofs against `import ProofScratch`.
+    const peekMs = compilePeekSections(peekSections, 'PeekAll158.lean');
+    console.log(`PASS 158/158 Peek Lean proofs compiled (${peekMs}ms)`);
+
+    // Mastery gates, anti-cheat, progressive unlock, binder shadowing, and DoS bounds.
+    const l4NoRev = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 4, steps: ALL_SOLUTIONS['nng4/tutorial/3'] });
+    assert.equal(l4NoRev.kernelVerified, true);
+    assert.equal(l4NoRev.solved, false);
+    assert.ok(l4NoRev.masteryNudge?.includes('←'));
+
+    const l6NoArg = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 6, steps: ALL_SOLUTIONS['nng4/tutorial/5'] });
+    assert.equal(l6NoArg.kernelVerified, true);
+    assert.equal(l6NoArg.solved, false);
+
+    const selfLeak = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'addition', levelId: 1, steps: [exact(app('zero_add', 'n'))] });
+    assert.ok(selfLeak.errors.length > 0 && selfLeak.solved === false);
+
+    // nng4/algorithm/4 and algorithm/5 must block succ_inj, succ_ne_zero, and zero_ne_succ bypasses.
+    const alg4Cheat = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'algorithm', levelId: 4, steps: [exact(app('succ_inj', 'h'))] });
+    assert.equal(alg4Cheat.solved, false);
+    assert.ok(alg4Cheat.errors.length > 0, 'algorithm/4 must reject succ_inj cheat');
+
+    const alg5Cheat = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'algorithm', levelId: 5, steps: [exact(app('succ_ne_zero', 'a', 'h'))] });
+    assert.equal(alg5Cheat.solved, false);
+    assert.ok(alg5Cheat.errors.length > 0, 'algorithm/5 must reject succ_ne_zero cheat');
+
+    const alg5ZeroNeSuccBypass = await pool.send({
+      cmd: 'eval',
+      packId: 'nng4',
+      worldId: 'algorithm',
+      levelId: 5,
+      steps: [have('h0', app('zero_ne_succ', 'a')), rwAt('h', 'h0'), exact(app('h0', 'rfl'))],
+    });
+    assert.equal(alg5ZeroNeSuccBypass.solved, false);
+    assert.ok(alg5ZeroNeSuccBypass.errors.length > 0, 'algorithm/5 must reject zero_ne_succ bypass');
+
+    // Old duplicate linalg/linear_maps/3 proof (linmap_zero) must fail against Kernel Closed Under Negation.
+    const linMap3OldProof = await pool.send({
+      cmd: 'eval',
+      packId: 'linalg',
+      worldId: 'linear_maps',
+      levelId: 3,
+      steps: [exact(app('linmap_zero', 'f'))],
+    });
+    assert.equal(linMap3OldProof.solved, false);
+    assert.ok(linMap3OldProof.errors.length > 0, 'linalg/linear_maps/3 must reject old linmap_zero proof');
+
+    // Local binder shadowing (`intro rhalf` on real_analysis/limit_laws/2) must solve and compile in Peek Lean.
+    const raPack = packsResp.packs.find((p) => p.id === 'real_analysis');
+    const shadowedLimitLaw2 = await pool.send({
+      cmd: 'eval',
+      packId: 'real_analysis',
+      worldId: 'limit_laws',
+      levelId: 2,
+      steps: [
+        intro('rhalf'), intro('hε'), have('h2', app('rhalf_pos', 'hε')),
+        have('ha1', app('ha', app('rhalf', 'rhalf'), 'h2')), cas('ha1'),
+        have('hb1', app('hb', app('rhalf', 'rhalf'), 'h2')), cas('hb1'),
+        use(app('max', 'c', 'c1')), intro('n'), intro('hn'),
+        rw('rsub_add_sub'), rwRev('rhalf_add_half', { args: ['rhalf'] }),
+        have('h1', app('hc', 'n', app('nat_le_trans', app('nat_le_max_left', 'c', 'c1'), 'hn'))),
+        have('h3', app('hc1', 'n', app('nat_le_trans', app('nat_le_max_right', 'c', 'c1'), 'hn'))),
+        exact(app('rlt_of_le_of_lt', app('rabs_add_le', bin('-', app('a', 'n'), 'L'), bin('-', app('b', 'n'), 'M')), app('radd_lt_add', 'h1', 'h3'))),
+      ],
+    });
+    assert.equal(shadowedLimitLaw2.ok, true);
+    assert.equal(shadowedLimitLaw2.solved, true, 'intro rhalf on limit_laws/2 must solve');
+    assert.equal(shadowedLimitLaw2.kernelVerified, true);
+    const shadowSections = ['import ProofScratch', ''];
+    appendPeekSection(shadowSections, raPack, shadowedLimitLaw2, 'peek_shadow_rhalf');
+    const shadowPeekMs = compilePeekSections(shadowSections, 'PeekShadowRhalf.lean');
+    console.log(`PASS Binder shadowing (intro rhalf) Peek Lean compiled (${shadowPeekMs}ms)`);
+
+    // Reserved Lean keywords must be rejected as intro binders.
+    const introRfl = await pool.send({ cmd: 'eval', packId: 'logic', worldId: 'logic_imp', levelId: 1, steps: [intro('rfl')] });
+    assert.equal(introRfl.solved, false);
+    assert.ok(introRfl.errors.length > 0, 'intro rfl must be rejected');
+
+    // Early real_analysis levels must reject rules unlocked in later levels.
+    const raEarlyLeak = await pool.send({ cmd: 'eval', packId: 'real_analysis', worldId: 'sequences', levelId: 1, steps: [intro('ε'), intro('hε'), use('0'), intro('n'), intro('hn'), rw('rsub_add_cancel_eq')] });
+    assert.equal(raEarlyLeak.solved, false);
+    assert.ok(raEarlyLeak.errors.length > 0, 'real_analysis/sequences/1 must reject late rules');
+
+    // SetTheory De Morgan rules must be registered in pack metadata.
+    const setDemorgan2 = packsResp.packs.find((p) => p.id === 'set_theory');
+    assert.ok(setDemorgan2.rules.some((r) => r.id === 'compl_union'), 'compl_union must be registered in setRules');
+    assert.ok(setDemorgan2.rules.some((r) => r.id === 'compl_inter'), 'compl_inter must be registered in setRules');
+    assert.ok(setDemorgan2.rules.some((r) => r.id === 'inter_union_distrib'), 'inter_union_distrib must be registered in setRules');
+
+    // >64 blocks and missing packId must be rejected cleanly.
+    const tooMany = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: Array.from({ length: 65 }, () => rfl()) });
+    assert.equal(tooMany.ok, false, '>64 step blocks must return ok:false');
+
+    const missingPack = await pool.send({ cmd: 'eval', worldId: 'tutorial', levelId: 1, steps: [] });
+    assert.equal(missingPack.ok, false, 'missing packId must return ok:false without silent fallback');
+
+    const iso = await pool.send({ cmd: 'eval', packId: 'nng4', worldId: 'addition', levelId: 1, steps: [ind('n', [rfl()], [rw('add_succ'), rw('hd'), rfl()])] });
+    assert.equal(iso.branches['0.b0'].solved, false);
+    assert.equal(iso.branches['0.b1'].solved, true);
+    console.log('PASS Mastery gates, anti-cheat, anti-leak, progressive unlocks, DoS caps, and branch isolation');
+
+    // Worker crash recovery (poll for restart + ping instead of fixed sleep).
+    const oldPid = pool.workers[0].proc.pid;
+    pool.workers[0].proc.kill('SIGKILL');
+    const newPid = await waitForWorkerRestart(pool.workers[0], oldPid);
+    const afterCrash = await pool.workers[0].send({
+      cmd: 'eval',
+      packId: 'real_analysis',
+      worldId: 'limit_laws',
+      levelId: 4,
+      steps: ALL_SOLUTIONS['real_analysis/limit_laws/4'],
+    });
+    assert.equal(afterCrash.solved, true);
+    assert.equal(afterCrash.kernelVerified, true);
+    assert.notEqual(newPid, oldPid);
+    assert.equal(pool.workers[0].proc.pid, newPid);
+    console.log(`PASS Crash recovery verified (${oldPid} -> ${newPid})`);
+
+    console.log('\nPASS All E2E Lean 4 kernel tests passed (158/158 levels, 5 packs, 25 worlds).');
+  } finally {
+    await pool.shutdown();
+  }
+}
+
+main().catch((err) => {
   console.error('\nE2E TEST FAILED:', err);
   process.exit(1);
 });

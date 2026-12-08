@@ -2,7 +2,7 @@
   "name": "proofscratch-server",
   "version": "1.2.0",
   "private": true,
-  "description": "Zero-dependency Node 22 HTTP bridge and Lean 4 worker pool for ProofScratch",
+  "description": "Node 22 HTTP server and Lean 4 worker pool for ProofScratch",
   "type": "module",
   "license": "Apache-2.0",
   "engines": {

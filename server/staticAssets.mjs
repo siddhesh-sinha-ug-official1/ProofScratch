@@ -1,13 +1,8 @@
 import { createReadStream, existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { gzip } from 'node:zlib';
-import { promisify } from 'node:util';
-
-const gzipAsync = promisify(gzip);
-
-const MAX_TEXT_CACHE_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_TEXT_CACHE_TOTAL_BYTES = 8 * 1024 * 1024;
+import { pipeline } from 'node:stream';
+import { createGzip } from 'node:zlib';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -26,66 +21,75 @@ const MIME_TYPES = {
 };
 
 const TEXT_COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
-// Keep unhashed .wasm on ETag/no-cache so Flutter upgrades never mismatch JS vs CanvasKit WASM.
-const LONG_CACHE_EXTS = new Set(['.ttf', '.otf', '.woff2', '.png', '.ico']);
+const LONG_CACHE_EXTS = new Set(['.ttf', '.woff2', '.png', '.ico']);
 const BLOCKED_STATIC_EXTS = new Set(['.map', '.symbols']);
 
 export const CSP_HEADER =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; " +
-  "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+  "connect-src 'self' http: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+export function matchesIfNoneMatch(headerValue, etag) {
+  if (!headerValue || !etag) return false;
+  const raw = String(headerValue).trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  const stripWeak = (tag) => (tag.startsWith('W/') ? tag.slice(2) : tag);
+  const target = stripWeak(String(etag).trim());
+  let inQuotes = false;
+  let start = 0;
+  for (let i = 0; i <= raw.length; i++) {
+    const ch = i < raw.length ? raw[i] : ',';
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      const token = raw.slice(start, i).trim();
+      start = i + 1;
+      if (token === '*' || (token && stripWeak(token) === target)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function acceptsGzipEncoding(headerValue) {
+  if (!headerValue) return false;
+  let explicitQ = null;
+  let wildcardQ = null;
+  for (const item of String(headerValue).split(',')) {
+    const parts = item
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) continue;
+    const coding = parts[0].toLowerCase();
+    let q = 1;
+    for (const param of parts.slice(1)) {
+      const m = /^q\s*=\s*([0-9]+(?:\.[0-9]+)?)$/i.exec(param);
+      if (m) {
+        q = Number(m[1]);
+      }
+    }
+    if (!Number.isFinite(q) || q < 0) q = 0;
+    if (coding === 'gzip' || coding === 'x-gzip') {
+      explicitQ = explicitQ === null ? q : Math.max(explicitQ, q);
+    } else if (coding === '*') {
+      wildcardQ = wildcardQ === null ? q : Math.max(wildcardQ, q);
+    }
+  }
+  if (explicitQ !== null) return explicitQ > 0;
+  if (wildcardQ !== null) return wildcardQ > 0;
+  return false;
+}
 
 export function createStaticAssetServer({ distDir, sendJson }) {
   const distRoot = path.resolve(distDir) + path.sep;
   const serveStatic = existsSync(path.join(distDir, 'index.html'));
-  const textGzipCache = new Map();
-  const inFlightGzip = new Map();
-  let textGzipCacheBytes = 0;
-
-  function putTextCache(key, entry) {
-    if (entry.gzipBuf.length > MAX_TEXT_CACHE_FILE_BYTES) return;
-    const prev = textGzipCache.get(key);
-    if (prev) {
-      textGzipCacheBytes -= prev.gzipBuf.length;
-      textGzipCache.delete(key);
-    }
-    while (textGzipCacheBytes + entry.gzipBuf.length > MAX_TEXT_CACHE_TOTAL_BYTES && textGzipCache.size > 0) {
-      const oldestKey = textGzipCache.keys().next().value;
-      const oldest = textGzipCache.get(oldestKey);
-      textGzipCacheBytes -= oldest.gzipBuf.length;
-      textGzipCache.delete(oldestKey);
-    }
-    textGzipCache.set(key, entry);
-    textGzipCacheBytes += entry.gzipBuf.length;
-  }
-
-  /** Coalesces concurrent cold gzip requests for the same asset version to prevent thundering herds. */
-  async function getOrCompressText(cacheKey, targetFile) {
-    const cached = textGzipCache.get(cacheKey);
-    if (cached) {
-      // Refresh insertion order for LRU
-      textGzipCache.delete(cacheKey);
-      textGzipCache.set(cacheKey, cached);
-      return cached;
-    }
-    let inflight = inFlightGzip.get(cacheKey);
-    if (!inflight) {
-      inflight = (async () => {
-        const rawBuf = await readFile(targetFile);
-        const gzipBuf = await gzipAsync(rawBuf);
-        const entry = { gzipBuf };
-        putTextCache(cacheKey, entry);
-        return entry;
-      })().finally(() => {
-        inFlightGzip.delete(cacheKey);
-      });
-      inFlightGzip.set(cacheKey, inflight);
-    }
-    return inflight;
-  }
 
   async function serveStaticFile(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    const isHead = req.method === 'HEAD';
 
     if (!serveStatic) {
       if (pathname === '/' || pathname === '/index.html') {
@@ -93,15 +97,16 @@ export function createStaticAssetServer({ distDir, sendJson }) {
 <style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 20px;line-height:1.5;color:#1e293b}
 code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;overflow:auto}</style></head>
 <body><h1>ProofScratch Lean 4 API Is Running</h1>
-<p>The Lean 4.33.1 backend is reachable at <code>/api/health</code>, but the Flutter Web UI bundle hasn't been compiled yet.</p>
-<pre>cd app &amp;&amp; flutter build web --release --no-web-resources-cdn</pre>
+<p>The Lean 4 backend is reachable at <code>/api/health</code>, but the Flutter Web UI bundle has not been compiled yet.</p>
+<pre>cd app
+flutter build web --release --no-web-resources-cdn</pre>
 <p>Then restart this server (or run <code>.\\start.ps1 -Desktop</code> / <code>./start.sh --desktop</code> for the native desktop app).</p></body></html>`;
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': Buffer.byteLength(html),
           'Cache-Control': 'no-store',
         });
-        res.end(req.method === 'HEAD' ? undefined : html);
+        res.end(isHead ? undefined : html);
         return true;
       }
       return false;
@@ -111,30 +116,30 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
     try {
       decoded = decodeURIComponent(pathname);
     } catch {
-      sendJson(res, 400, { ok: false, error: 'Malformed URL path encoding.' }, {}, req.method === 'HEAD');
+      sendJson(res, 400, { ok: false, error: 'Malformed URL path encoding.' }, {}, isHead);
       return true;
     }
     if (decoded.includes('\0') || decoded.includes('\\')) {
-      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, req.method === 'HEAD');
+      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
       return true;
     }
 
     const rel = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
     const segments = rel.split('/').filter(Boolean);
     if (segments.some((seg) => seg.startsWith('.'))) {
-      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, req.method === 'HEAD');
+      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
       return true;
     }
 
     const reqExt = path.extname(rel).toLowerCase();
     if (BLOCKED_STATIC_EXTS.has(reqExt)) {
-      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, req.method === 'HEAD');
+      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
       return true;
     }
 
     const resolved = path.resolve(distDir, rel);
     if (!resolved.startsWith(distRoot) && resolved !== path.resolve(distDir)) {
-      sendJson(res, 403, { ok: false, error: 'Forbidden' }, {}, req.method === 'HEAD');
+      sendJson(res, 403, { ok: false, error: 'Forbidden' }, {}, isHead);
       return true;
     }
 
@@ -149,14 +154,14 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
 
     if (!fileStat) {
       if (reqExt) {
-        sendJson(res, 404, { ok: false, error: 'Asset not found' }, {}, req.method === 'HEAD');
+        sendJson(res, 404, { ok: false, error: 'Asset not found' }, {}, isHead);
         return true;
       }
       targetFile = path.join(distDir, 'index.html');
       try {
         fileStat = await stat(targetFile);
       } catch {
-        sendJson(res, 404, { ok: false, error: 'Not found' }, {}, req.method === 'HEAD');
+        sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
         return true;
       }
     }
@@ -165,7 +170,7 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
     const cacheControl = LONG_CACHE_EXTS.has(ext) ? 'public, max-age=86400' : 'no-cache';
     const etag = `W/"${fileStat.size}-${Math.trunc(fileStat.mtimeMs)}"`;
     const varyHeader = 'Origin, Accept-Encoding';
-    if (req.headers['if-none-match'] === etag) {
+    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
       res.writeHead(304, {
         ETag: etag,
         'Cache-Control': cacheControl,
@@ -176,58 +181,47 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
     }
 
     const contentType = MIME_TYPES[ext] || 'text/plain; charset=utf-8';
-    const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
-    const canTextGzip =
-      acceptsGzip &&
+    const useGzip =
+      acceptsGzipEncoding(req.headers['accept-encoding']) &&
       TEXT_COMPRESSIBLE_EXTS.has(ext) &&
-      fileStat.size > 1024 &&
-      fileStat.size <= MAX_TEXT_CACHE_FILE_BYTES;
+      fileStat.size > 1024;
 
-    if (canTextGzip) {
-      const cacheKey = `${targetFile}:${Math.trunc(fileStat.mtimeMs)}`;
-      const entry = await getOrCompressText(cacheKey, targetFile);
-      res.writeHead(200, {
-        'Content-Type': contentType,
-        'Content-Length': entry.gzipBuf.length,
-        'Content-Encoding': 'gzip',
-        ETag: etag,
-        'Cache-Control': cacheControl,
-        Vary: varyHeader,
-      });
-      res.end(req.method === 'HEAD' ? undefined : entry.gzipBuf);
-      return true;
+    const headers = {
+      'Content-Type': contentType,
+      ETag: etag,
+      'Cache-Control': cacheControl,
+      Vary: varyHeader,
+    };
+    if (useGzip) {
+      headers['Content-Encoding'] = 'gzip';
+    } else {
+      headers['Content-Length'] = fileStat.size;
     }
 
-    if (req.method === 'HEAD') {
-      res.writeHead(200, {
-        'Content-Type': contentType,
-        'Content-Length': fileStat.size,
-        ETag: etag,
-        'Cache-Control': cacheControl,
-        Vary: varyHeader,
-      });
+    if (isHead) {
+      res.writeHead(200, headers);
       res.end();
       return true;
     }
 
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Content-Length': fileStat.size,
-      ETag: etag,
-      'Cache-Control': cacheControl,
-      Vary: varyHeader,
+    res.writeHead(200, headers);
+    const fileStream = createReadStream(targetFile);
+    res.on('close', () => {
+      if (!res.writableEnded) fileStream.destroy();
     });
-    const stream = createReadStream(targetFile);
-    stream.on('error', () => {
-      if (!res.destroyed) res.destroy();
-    });
-    stream.pipe(res);
+    const onDone = (err) => {
+      if (err && !res.destroyed) res.destroy();
+    };
+    if (useGzip) {
+      pipeline(fileStream, createGzip({ level: 6 }), res, onDone);
+    } else {
+      pipeline(fileStream, res, onDone);
+    }
     return true;
   }
 
   return {
     serveStatic,
     serveStaticFile,
-    getCacheStats: () => ({ entries: textGzipCache.size, bytes: textGzipCacheBytes }),
   };
 }

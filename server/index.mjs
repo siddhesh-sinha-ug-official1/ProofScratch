@@ -5,11 +5,16 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { PROJECT_ROOT } from './leanWorker.mjs';
-import { ServerMetrics } from './metrics.mjs';
-import { isLoopbackIp, RateLimiter } from './rateLimit.mjs';
-import { createStaticAssetServer, CSP_HEADER } from './staticAssets.mjs';
+import { RateLimiter } from './rateLimit.mjs';
+import {
+  acceptsGzipEncoding,
+  createStaticAssetServer,
+  CSP_HEADER,
+  matchesIfNoneMatch,
+} from './staticAssets.mjs';
 import {
   MAX_BODY_BYTES,
+  sanitizeStepsPayload,
   validateEvalRequestBody,
   validateSafeTerm,
   validateStepsPayload,
@@ -18,11 +23,24 @@ import { WorkerPool } from './workerPool.mjs';
 
 export { validateSafeTerm, validateStepsPayload };
 
-function constantTimeEquals(a, b) {
-  const bufA = Buffer.from(String(a), 'utf8');
-  const bufB = Buffer.from(String(b), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+const RATE_LIMIT_ERROR = 'Too many requests. Please slow down.';
+
+export function resolvePort(optionPort, env = process.env) {
+  if (optionPort !== undefined && optionPort !== null && optionPort !== '') {
+    const n = typeof optionPort === 'number' ? optionPort : Number(String(optionPort).trim());
+    if (Number.isInteger(n) && n >= 0 && n <= 65535) return n;
+    return 4317;
+  }
+  for (const raw of [env.PORT, env.PROOFSCRATCH_PORT]) {
+    const s = String(raw ?? '').trim();
+    if (!s) continue;
+    if (/^\d+$/.test(s)) {
+      const n = Number(s);
+      if (Number.isInteger(n) && n >= 1 && n <= 65535) return n;
+    }
+    return 4317;
+  }
+  return 4317;
 }
 
 function listLanIpv4Addresses() {
@@ -111,12 +129,9 @@ function readJsonBody(req) {
 
 export function createProofScratchServer(options = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
-  const port = Number(options.port ?? process.env.PORT ?? process.env.PROOFSCRATCH_PORT ?? 4317);
+  const port = resolvePort(options.port, process.env);
   const trustProxy = options.trustProxy ?? process.env.TRUST_PROXY ?? '';
   const isProd = options.isProd ?? process.env.NODE_ENV === 'production';
-  const logRequests = options.logRequests ?? process.env.LOG_JSON === '1';
-  const metricsToken = String(options.metricsToken ?? process.env.METRICS_TOKEN ?? '').trim();
-  const metricsPublic = options.metricsPublic ?? process.env.METRICS_PUBLIC === '1';
   const distDir = options.distDir ?? path.join(PROJECT_ROOT, 'app', 'build', 'web');
   const ownsPool = !options.pool;
   const pool =
@@ -129,7 +144,6 @@ export function createProofScratchServer(options = {}) {
 
   const startedAt = Date.now();
   const rateLimiter = new RateLimiter({ host, trustProxy, poolSize: pool.size });
-  const metrics = new ServerMetrics({ startedAt, logRequests });
   let cachedPacks = null;
   let cachedPacksWire = null;
   let packsPromise = null;
@@ -158,25 +172,8 @@ export function createProofScratchServer(options = {}) {
     }
     if (corsAllowed || req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     }
-  }
-
-  function isMetricsAuthorized(req) {
-    if (metricsToken) {
-      const auth = String(req.headers.authorization || '');
-      const prefix = 'Bearer ';
-      if (!auth.startsWith(prefix)) return { ok: false, status: 401 };
-      return constantTimeEquals(auth.slice(prefix.length).trim(), metricsToken)
-        ? { ok: true }
-        : { ok: false, status: 401 };
-    }
-    if (metricsPublic) return { ok: true };
-    const hasForwardedHeader = Boolean(req.headers['fly-client-ip'] || req.headers['x-forwarded-for']);
-    if (!hasForwardedHeader && isLoopbackIp(req.socket?.remoteAddress || '')) {
-      return { ok: true };
-    }
-    return { ok: false, status: 403 };
   }
 
   function sendJson(res, statusCode, body, extraHeaders = {}, isHead = false) {
@@ -215,9 +212,9 @@ export function createProofScratchServer(options = {}) {
     return packsPromise;
   }
 
-  async function handleEval(req, res) {
+  async function handleEval(req, res, isHead) {
     if (req.method !== 'POST') {
-      sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'POST, OPTIONS' });
+      sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'POST, OPTIONS' }, isHead);
       return;
     }
     const mediaType = String(req.headers['content-type'] || '')
@@ -225,50 +222,40 @@ export function createProofScratchServer(options = {}) {
       .trim()
       .toLowerCase();
     if (mediaType !== 'application/json') {
-      sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json.' });
+      sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json.' }, {}, isHead);
       return;
     }
 
     const ip = rateLimiter.getClientIp(req);
     const directLoopback = rateLimiter.isDirectLoopbackPeer(req);
     if (!rateLimiter.consumeToken(ip, 1, { exempt: directLoopback })) {
-      metrics.recordRateLimit();
-      sendJson(
-        res,
-        429,
-        { ok: false, error: 'Too many requests — slow down for a moment!' },
-        { 'Retry-After': '1' }
-      );
+      sendJson(res, 429, { ok: false, error: RATE_LIMIT_ERROR }, { 'Retry-After': '1' }, isHead);
       return;
     }
 
     const releaseInFlight = rateLimiter.tryAcquireConcurrency(ip, { exempt: directLoopback });
     if (!releaseInFlight) {
-      metrics.recordRateLimit();
       sendJson(
         res,
         429,
         { ok: false, error: 'Too many concurrent evaluations from your IP.' },
-        { 'Retry-After': '1' }
+        { 'Retry-After': '1' },
+        isHead
       );
       return;
     }
 
-    // Abort queued tasks if the client disconnects, but keep the per-IP concurrency
-    // lease held until the Lean evaluation actually settles so abort-spam cannot
-    // bypass maxConcurrentPublic and flood the worker pool with orphaned work.
     const abortCtrl = new AbortController();
     const onClientAbort = () => {
       if (!res.writableEnded) abortCtrl.abort();
     };
     req.once('aborted', onClientAbort);
     res.once('close', onClientAbort);
-    const evalStart = Date.now();
     try {
       const body = await readJsonBody(req);
       const validationErr = validateEvalRequestBody(body);
       if (validationErr) {
-        sendJson(res, 400, { ok: false, error: validationErr });
+        sendJson(res, 400, { ok: false, error: validationErr }, {}, isHead);
         return;
       }
 
@@ -278,30 +265,25 @@ export function createProofScratchServer(options = {}) {
           packId: body.packId,
           worldId: body.worldId,
           levelId: body.levelId,
-          steps: body.steps,
+          steps: sanitizeStepsPayload(body.steps),
         },
         { retries: 0, signal: abortCtrl.signal }
       );
-      const durationMs = Date.now() - evalStart;
       if (result && result.ok === false) {
         const isInternal =
           typeof result.error === 'string' &&
           result.error.startsWith('Internal Lean evaluation error');
-        metrics.recordEval({ durationMs, failed: true });
         sendJson(
           res,
           isInternal ? 500 : 400,
-          isInternal && isProd ? { ok: false, error: 'Internal server error' } : result
+          isInternal && isProd ? { ok: false, error: 'Internal server error' } : result,
+          {},
+          isHead
         );
         return;
       }
-      metrics.recordEval({
-        durationMs,
-        solved: Boolean(result?.solved && result?.kernelVerified),
-      });
-      sendJson(res, 200, result);
+      sendJson(res, 200, result, {}, isHead);
     } catch (err) {
-      const durationMs = Date.now() - evalStart;
       if (err?.code === 'ABORT_ERR') {
         return;
       }
@@ -309,15 +291,10 @@ export function createProofScratchServer(options = {}) {
         err.statusCode = 504;
         err.expose = true;
         rateLimiter.penalize(ip, 15, { exempt: directLoopback });
-        metrics.recordEval({ durationMs, timedOut: true, failed: true });
       } else if (err?.statusCode === 502) {
         rateLimiter.penalize(ip, 15, { exempt: directLoopback });
-        metrics.recordEval({ durationMs, failed: true });
       } else if (err?.statusCode === 503) {
         err.expose = true;
-        metrics.recordEval({ durationMs, failed: true });
-      } else {
-        metrics.recordEval({ durationMs, failed: true });
       }
       throw err;
     } finally {
@@ -328,17 +305,8 @@ export function createProofScratchServer(options = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
-    const reqStart = Date.now();
+    const isHead = req.method === 'HEAD';
     setSecurityAndCors(req, res);
-
-    res.once('finish', () => {
-      metrics.recordRequest({
-        method: req.method,
-        path: (req.url || '/').split('?')[0],
-        status: res.statusCode,
-        durationMs: Date.now() - reqStart,
-      });
-    });
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -351,82 +319,72 @@ export function createProofScratchServer(options = {}) {
       try {
         url = new URL(req.url || '/', 'http://localhost');
       } catch {
-        sendJson(res, 400, { ok: false, error: 'Malformed request URL.' });
+        sendJson(res, 400, { ok: false, error: 'Malformed request URL.' }, {}, isHead);
         return;
       }
 
       if (url.pathname === '/api/health') {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, OPTIONS' });
+        if (req.method !== 'GET' && !isHead) {
+          sendJson(
+            res,
+            405,
+            { ok: false, error: 'Method not allowed' },
+            { Allow: 'GET, HEAD, OPTIONS' },
+            isHead
+          );
           return;
         }
         const status = pool.getStatus();
         if (status.ok && cachedPacks === null && !warming && !packsPromise) {
           getPacksCached().catch(() => {});
         }
-        const ready = Boolean(status.ok && cachedPacks !== null);
+        const packsLoaded = cachedPacks !== null;
+        const ready = Boolean(status.ok && packsLoaded);
         sendJson(
           res,
           ready ? 200 : 503,
           {
             ok: ready,
+            ready,
             warming: warming && !ready,
-            uptimeMs: Date.now() - startedAt,
-            serveStatic: staticServer.serveStatic,
-            pool: status,
+            leanVersion: status.leanVersion,
+            poolSize: status.poolSize,
+            packsLoaded,
+            uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+            pool: {
+              ok: status.ok,
+              leanVersion: status.leanVersion,
+              poolSize: status.poolSize,
+              readyWorkers: status.readyWorkers,
+            },
           },
           {},
-          req.method === 'HEAD'
-        );
-        return;
-      }
-
-      if (url.pathname === '/api/metrics') {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, OPTIONS' });
-          return;
-        }
-        const auth = isMetricsAuthorized(req);
-        if (!auth.ok) {
-          sendJson(
-            res,
-            auth.status,
-            { ok: false, error: auth.status === 401 ? 'Unauthorized' : 'Forbidden' },
-            auth.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {},
-            req.method === 'HEAD'
-          );
-          return;
-        }
-        sendJson(
-          res,
-          200,
-          metrics.snapshot({
-            poolStatus: pool.getStatus(),
-            staticCache: staticServer.getCacheStats(),
-          }),
-          {},
-          req.method === 'HEAD'
+          isHead
         );
         return;
       }
 
       if (url.pathname === '/api/packs') {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, OPTIONS' });
+        if (req.method !== 'GET' && !isHead) {
+          sendJson(
+            res,
+            405,
+            { ok: false, error: 'Method not allowed' },
+            { Allow: 'GET, HEAD, OPTIONS' },
+            isHead
+          );
           return;
         }
         const clientIp = rateLimiter.getClientIp(req);
         const exemptLoopback = rateLimiter.isDirectLoopbackPeer(req);
         if (!rateLimiter.consumeToken(clientIp, 1, { exempt: exemptLoopback })) {
-          metrics.recordRateLimit();
-          sendJson(res, 429, { ok: false, error: 'Too many requests. Please slow down.' }, { 'Retry-After': '1' });
+          sendJson(res, 429, { ok: false, error: RATE_LIMIT_ERROR }, { 'Retry-After': '1' }, isHead);
           return;
         }
         const packs = await getPacksCached();
         if (packs?.ok === true && cachedPacksWire) {
-          const isHead = req.method === 'HEAD';
           const varyHeader = 'Origin, Accept-Encoding';
-          if (req.headers['if-none-match'] === cachedPacksWire.etag) {
+          if (matchesIfNoneMatch(req.headers['if-none-match'], cachedPacksWire.etag)) {
             res.writeHead(304, {
               ETag: cachedPacksWire.etag,
               'Cache-Control': 'private, max-age=60',
@@ -435,7 +393,7 @@ export function createProofScratchServer(options = {}) {
             res.end();
             return;
           }
-          const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+          const acceptsGzip = acceptsGzipEncoding(req.headers['accept-encoding']);
           const payloadBuf = acceptsGzip ? cachedPacksWire.gzipBuf : cachedPacksWire.rawBuf;
           const headers = {
             'Content-Type': 'application/json; charset=utf-8',
@@ -449,17 +407,33 @@ export function createProofScratchServer(options = {}) {
           res.end(isHead ? undefined : payloadBuf);
           return;
         }
-        sendJson(res, packs?.ok === true ? 200 : 503, packs, {}, req.method === 'HEAD');
+        const errBody = isProd
+          ? { ok: false, error: 'Failed to load game packs.' }
+          : packs && typeof packs === 'object'
+            ? packs
+            : { ok: false, error: 'Failed to load game packs.' };
+        sendJson(res, 503, errBody, {}, isHead);
         return;
       }
 
       if (url.pathname === '/api/eval') {
-        await handleEval(req, res);
+        await handleEval(req, res, isHead);
         return;
       }
 
       if (url.pathname.startsWith('/api/')) {
-        sendJson(res, 404, { ok: false, error: 'Not found' });
+        sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
+        return;
+      }
+
+      if (req.method !== 'GET' && !isHead) {
+        sendJson(
+          res,
+          405,
+          { ok: false, error: 'Method not allowed' },
+          { Allow: 'GET, HEAD, OPTIONS' },
+          isHead
+        );
         return;
       }
 
@@ -467,7 +441,7 @@ export function createProofScratchServer(options = {}) {
         return;
       }
 
-      sendJson(res, 404, { ok: false, error: 'Not found' });
+      sendJson(res, 404, { ok: false, error: 'Not found' }, {}, isHead);
     } catch (err) {
       const status = err?.statusCode || 500;
       const shouldMask = isProd && status >= 500 && !err?.expose;
@@ -477,7 +451,7 @@ export function createProofScratchServer(options = {}) {
           ? err.message
           : String(err);
       const extraHeaders = err?.closeConnection ? { Connection: 'close' } : {};
-      sendJson(res, status, { ok: false, error: msg }, extraHeaders);
+      sendJson(res, status, { ok: false, error: msg }, extraHeaders, isHead);
     }
   });
 
@@ -545,10 +519,10 @@ export function createProofScratchServer(options = {}) {
   return {
     server,
     pool,
-    metrics,
     start,
     close,
     getWarmPromise: () => warmPromise,
+    isPacksLoaded: () => cachedPacks !== null,
     getInFlightCount: (ip) => rateLimiter.getInFlightCount(ip),
   };
 }
@@ -561,7 +535,10 @@ if (isMainEntry) {
   const t0 = Date.now();
   const app = createProofScratchServer();
 
+  let shuttingDown = false;
   const handleExit = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     app.close().finally(() => process.exit(0));
   };
   process.on('SIGINT', handleExit);
@@ -580,16 +557,25 @@ if (isMainEntry) {
         }
       }
       await warmPromise;
+      if (shuttingDown) return;
       const status = app.pool.getStatus();
       if (!status.ok) {
         console.error('[ProofScratch Server] Lean worker pool failed to become ready.');
-        process.exit(1);
+        await app.close().catch(() => {});
+        process.exit(shuttingDown ? 0 : 1);
+      }
+      if (!app.isPacksLoaded()) {
+        console.warn(
+          `[ProofScratch Server] Warning: Lean ${status.leanVersion} pool is running, but initial packs load failed; will retry on request.`
+        );
+        return;
       }
       console.log(
         `[ProofScratch Server] Ready | Lean ${status.leanVersion} | pool=${status.poolSize} | warmed in ${Date.now() - t0}ms`
       );
     })
     .catch((err) => {
+      if (shuttingDown) return;
       console.error('[ProofScratch Server] Failed to start:', err);
       process.exit(1);
     });

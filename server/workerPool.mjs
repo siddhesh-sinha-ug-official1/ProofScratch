@@ -6,10 +6,6 @@ function parsePoolSize(raw) {
   return Math.min(n, 16);
 }
 
-/**
- * Shared pull-queue WorkerPool with synchronous load reservation so concurrent bursts
- * distribute evenly across idle workers and strictly enforce `maxPending`.
- */
 export class WorkerPool {
   constructor(options = {}) {
     this.size = parsePoolSize(options.size ?? process.env.POOL_SIZE ?? 1);
@@ -28,10 +24,17 @@ export class WorkerPool {
               startupTimeoutMs: options.startupTimeoutMs ?? 20000,
               onIdle: () => this.dispatchNext(),
             });
-    this.workers = Array.from({ length: this.size }, (_, idx) => workerFactory(idx, () => this.dispatchNext()));
+    this.workers = Array.from({ length: this.size }, (_, idx) =>
+      workerFactory(idx, () => this.dispatchNext())
+    );
   }
 
   async start() {
+    if (this.shuttingDown) {
+      const err = new Error('WorkerPool is shutting down.');
+      err.statusCode = 503;
+      throw err;
+    }
     const results = await Promise.allSettled(this.workers.map((w) => w.start()));
     const succeeded = results.filter((r) => r.status === 'fulfilled').length;
     if (succeeded === 0) {
@@ -69,9 +72,8 @@ export class WorkerPool {
 
       const worker = this.findIdleWorker();
       if (!worker) {
-        // Trigger recovery on any dead worker without an active start/restart timer
         for (const w of this.workers) {
-          if (!w.proc && !w.readyPromise && !w.restartTimer) {
+          if (!w.shuttingDown && !w.proc && !w.readyPromise && !w.restartTimer) {
             w.ensureStarted()
               .then(() => this.dispatchNext())
               .catch(() => this.dispatchNext());
@@ -90,7 +92,6 @@ export class WorkerPool {
         task.reject(abortErr);
         continue;
       }
-      // worker.send() increments worker.reserved synchronously before returning its Promise
       worker
         .send(task.payload, task.options)
         .then(task.resolve, task.reject)
@@ -111,7 +112,7 @@ export class WorkerPool {
       return Promise.reject(err);
     }
     if (this.totalPending() >= this.maxPending) {
-      const err = new Error('Lean evaluation queue is busy — please try again in a moment.');
+      const err = new Error('Lean evaluation queue is busy. Please try again in a moment.');
       err.statusCode = 503;
       return Promise.reject(err);
     }

@@ -11,8 +11,31 @@ export const CACHE_TMP =
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
-const MAX_STDIN_LINE_BYTES = 65536;
+export const MAX_STDIN_LINE_BYTES = 65536;
 const MAX_STDOUT_LINE_BYTES = 2 * 1024 * 1024;
+
+function joinUniquePaths(parts, sep) {
+  const seen = new Set();
+  const out = [];
+  for (const part of parts) {
+    if (!part) continue;
+    for (const seg of String(part).split(sep)) {
+      if (!seg) continue;
+      const key = IS_WIN ? seg.toLowerCase() : seg;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(seg);
+      }
+    }
+  }
+  return out.join(sep);
+}
+
+function makeShutdownError() {
+  const err = new Error('Worker shutting down');
+  err.statusCode = 503;
+  return err;
+}
 
 export function normalizeToolchainDirName(raw) {
   const trimmed = String(raw || '').trim();
@@ -82,14 +105,9 @@ export function buildLeanEnv() {
   const leanLib = path.join(LEAN_DIR, '.lake', 'build', 'lib', 'lean');
   const sep = path.delimiter;
   const existingPath = process.env.PATH || (IS_WIN ? process.env.Path || '' : '');
-  const newPath = [paths.toolchainBin, paths.elanBin, existingPath].filter(Boolean).join(sep);
+  const newPath = joinUniquePaths([paths.toolchainBin, paths.elanBin, existingPath], sep);
+  const leanPath = joinUniquePaths([leanLib, paths.toolchainLibLean, process.env.LEAN_PATH], sep);
 
-  // Always prepend local compiled .lake/build/lib/lean before toolchain & any pre-set LEAN_PATH
-  const leanPathParts = [leanLib, paths.toolchainLibLean];
-  if (process.env.LEAN_PATH) leanPathParts.push(process.env.LEAN_PATH);
-  const leanPath = leanPathParts.filter(Boolean).join(sep);
-
-  // Minimal allowlisted env — never spread parent process secrets into the Lean subprocess
   const env = {
     ELAN_HOME: paths.elanHome,
     LEAN_SYSROOT: paths.toolchainDir,
@@ -100,21 +118,24 @@ export function buildLeanEnv() {
   };
 
   if (IS_WIN) {
-    env.Path = newPath;
-    for (const k of ['SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'ComSpec', 'WINDIR', 'OS', 'USERPROFILE']) {
-      if (process.env[k]) env[k] = process.env[k];
+    for (const k of ['SystemRoot', 'ComSpec', 'WINDIR', 'OS', 'USERPROFILE']) {
+      const val = process.env[k] || process.env[k.toUpperCase()];
+      if (val) env[k] = val;
     }
   } else {
     env.TMPDIR = CACHE_TMP;
     if (process.env.HOME) env.HOME = process.env.HOME;
     if (process.env.LANG) env.LANG = process.env.LANG;
-    const libEntries = [paths.toolchainLibLean, paths.toolchainLibBase];
     if (IS_MAC) {
-      if (process.env.DYLD_LIBRARY_PATH) libEntries.push(process.env.DYLD_LIBRARY_PATH);
-      env.DYLD_LIBRARY_PATH = libEntries.filter(Boolean).join(':');
+      env.DYLD_LIBRARY_PATH = joinUniquePaths(
+        [paths.toolchainLibLean, paths.toolchainLibBase, process.env.DYLD_LIBRARY_PATH],
+        ':'
+      );
     } else {
-      if (process.env.LD_LIBRARY_PATH) libEntries.push(process.env.LD_LIBRARY_PATH);
-      env.LD_LIBRARY_PATH = libEntries.filter(Boolean).join(':');
+      env.LD_LIBRARY_PATH = joinUniquePaths(
+        [paths.toolchainLibLean, paths.toolchainLibBase, process.env.LD_LIBRARY_PATH],
+        ':'
+      );
     }
   }
 
@@ -126,9 +147,17 @@ export class LeanWorker {
     this.workerId = options.workerId ?? 0;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 4000;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 20000;
+    this.baseRestartDelayMs = options.baseRestartDelayMs ?? 250;
+    this.maxRestartDelayMs = options.maxRestartDelayMs ?? 5000;
+    this.workerExe = options.workerExe ?? null;
+    this.workerArgs = Array.isArray(options.workerArgs) ? options.workerArgs : [];
+    this.cwd = options.cwd ?? LEAN_DIR;
+    this.spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
     this.onIdle = typeof options.onIdle === 'function' ? options.onIdle : null;
     this.proc = null;
     this.readyPromise = null;
+    this.rejectReady = null;
+    this.startupTimer = null;
     this.isReady = false;
     this.leanVersion = null;
     this.restarts = 0;
@@ -148,10 +177,19 @@ export class LeanWorker {
     return buildLeanEnv();
   }
 
+  getRestartDelayMs({ immediate = false } = {}) {
+    if (immediate) return 0;
+    return Math.min(
+      this.maxRestartDelayMs,
+      this.baseRestartDelayMs * Math.pow(2, Math.min(this.consecutiveFailures, 5))
+    );
+  }
+
   isIdle() {
     return Boolean(
       this.proc &&
         this.isReady &&
+        !this.shuttingDown &&
         this.reserved === 0 &&
         !this.inFlight &&
         this.queue.length === 0
@@ -159,18 +197,25 @@ export class LeanWorker {
   }
 
   async ensureStarted() {
+    if (this.shuttingDown) {
+      throw makeShutdownError();
+    }
     if (this.proc && this.isReady) return;
     if (this.readyPromise) return this.readyPromise;
     return this.start();
   }
 
   start() {
+    if (this.shuttingDown) {
+      return Promise.reject(makeShutdownError());
+    }
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
-    const { workerExe } = resolveLeanPaths();
-    if (!existsSync(workerExe)) {
+    const workerExe = this.workerExe || resolveLeanPaths().workerExe;
+    if (this.spawnFn === spawn && !existsSync(workerExe)) {
+      this.consecutiveFailures += 1;
       return Promise.reject(
         new Error(`Compiled Lean worker not found at ${workerExe}. Run 'lake build' in lean/ first.`)
       );
@@ -183,13 +228,14 @@ export class LeanWorker {
 
     let child;
     try {
-      child = spawn(workerExe, [], {
-        cwd: LEAN_DIR,
+      child = this.spawnFn(workerExe, this.workerArgs, {
+        cwd: this.cwd,
         env: this.buildEnv(),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
     } catch (err) {
+      this.consecutiveFailures += 1;
       return Promise.reject(err);
     }
     this.proc = child;
@@ -201,135 +247,161 @@ export class LeanWorker {
       }
     });
 
-    this.readyPromise = new Promise((resolve, reject) => {
-      let settled = false;
-      const finishReady = (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(startupTimer);
-        if (this.readyPromise && err) {
-          this.readyPromise = null;
-        }
-        if (err) reject(err);
-        else resolve();
-      };
+    let resolveReady;
+    let rejectReadyPromise;
+    const pendingPromise = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReadyPromise = reject;
+    });
+    this.readyPromise = pendingPromise;
 
-      const startupTimer = setTimeout(() => {
-        if (this.proc === child) {
-          this.killCurrent();
-        }
-        finishReady(
-          new Error(
-            `Lean worker #${this.workerId} startup timed out after ${this.startupTimeoutMs}ms`
-          )
-        );
-        if (!this.shuttingDown) {
-          this.restarts += 1;
-          this.consecutiveFailures += 1;
-          this.scheduleRestart();
-        }
-        this.onIdle?.();
-      }, this.startupTimeoutMs);
+    let settled = false;
+    let timer = null;
+    const finishReady = (err) => {
+      if (settled) return;
+      settled = true;
+      if (timer && this.startupTimer === timer) {
+        clearTimeout(timer);
+        this.startupTimer = null;
+      } else if (timer) {
+        clearTimeout(timer);
+      }
+      if (this.rejectReady === finishReady) {
+        this.rejectReady = null;
+      }
+      if (this.readyPromise === pendingPromise) {
+        this.readyPromise = null;
+      }
+      if (err) rejectReadyPromise(err);
+      else resolveReady();
+    };
+    this.rejectReady = finishReady;
 
-      const processLine = (lineStr) => {
-        const trimmed = lineStr.trim();
-        if (!trimmed) return;
-        let msg;
-        try {
-          msg = JSON.parse(trimmed);
-        } catch {
+    timer = setTimeout(() => {
+      if (this.startupTimer === timer) {
+        this.startupTimer = null;
+      }
+      const timeoutErr = new Error(
+        `Lean worker #${this.workerId} startup timed out after ${this.startupTimeoutMs}ms`
+      );
+      if (this.proc === child) {
+        this.killCurrent(timeoutErr);
+      } else {
+        finishReady(timeoutErr);
+      }
+      this.rejectAllQueued(timeoutErr);
+      if (!this.shuttingDown) {
+        this.restarts += 1;
+        this.consecutiveFailures += 1;
+        this.scheduleRestart();
+      }
+      this.onIdle?.();
+    }, this.startupTimeoutMs);
+    timer.unref?.();
+    this.startupTimer = timer;
+
+    const processLine = (lineStr) => {
+      const trimmed = lineStr.trim();
+      if (!trimmed) return;
+      let msg;
+      try {
+        msg = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'ready') {
+        if (this.shuttingDown) {
+          finishReady(makeShutdownError());
           return;
         }
+        this.isReady = true;
+        this.leanVersion = msg.leanVersion || '4.33.1';
+        this.consecutiveFailures = 0;
+        finishReady(null);
+        this.drainQueue();
+        this.notifyIdleIfFree();
+        return;
+      }
 
-        if (msg.type === 'ready') {
-          this.isReady = true;
-          this.leanVersion = msg.leanVersion || '4.33.1';
-          this.consecutiveFailures = 0;
-          finishReady(null);
+      if (this.inFlight) {
+        const item = this.inFlight;
+        if (!msg.id || msg.id === item.id) {
+          this.inFlight = null;
+          clearTimeout(item.timer);
+          item.resolve(msg);
           this.drainQueue();
           this.notifyIdleIfFree();
-          return;
         }
+      }
+    };
 
-        if (this.inFlight) {
-          const item = this.inFlight;
-          if (!msg.id || msg.id === item.id) {
-            this.inFlight = null;
-            clearTimeout(item.timer);
-            item.resolve(msg);
-            this.drainQueue();
-            this.notifyIdleIfFree();
-          }
-        }
-      };
-
-      child.stdout.on('data', (chunk) => {
-        if (this.proc !== child) return;
-        let start = 0;
-        for (let i = 0; i < chunk.length; i++) {
-          if (chunk[i] === 0x0a) {
-            const slice = chunk.subarray(start, i);
-            const totalLen = this.stdoutBytes + slice.length;
-            this.stdoutChunks.push(slice);
-            const fullBuf = Buffer.concat(this.stdoutChunks, totalLen);
-            this.stdoutChunks = [];
-            this.stdoutBytes = 0;
-            start = i + 1;
-            if (totalLen > MAX_STDOUT_LINE_BYTES) {
-              const err = new Error('Lean worker stdout exceeded 2 MiB limit');
-              err.statusCode = 502;
-              this.handleStdoutOverflow(err, finishReady);
-              return;
-            }
-            processLine(fullBuf.toString('utf8'));
-          }
-        }
-        if (start < chunk.length) {
-          const rem = chunk.subarray(start);
-          this.stdoutBytes += rem.length;
-          if (this.stdoutBytes > MAX_STDOUT_LINE_BYTES) {
-            this.stdoutChunks = [];
-            this.stdoutBytes = 0;
+    child.stdout.on('data', (chunk) => {
+      if (this.proc !== child) return;
+      let start = 0;
+      for (let i = 0; i < chunk.length; i++) {
+        if (chunk[i] === 0x0a) {
+          const slice = chunk.subarray(start, i);
+          const totalLen = this.stdoutBytes + slice.length;
+          this.stdoutChunks.push(slice);
+          const fullBuf = Buffer.concat(this.stdoutChunks, totalLen);
+          this.stdoutChunks = [];
+          this.stdoutBytes = 0;
+          start = i + 1;
+          if (totalLen > MAX_STDOUT_LINE_BYTES) {
             const err = new Error('Lean worker stdout exceeded 2 MiB limit');
             err.statusCode = 502;
             this.handleStdoutOverflow(err, finishReady);
             return;
           }
-          this.stdoutChunks.push(rem);
+          processLine(fullBuf.toString('utf8'));
         }
-      });
-
-      child.stderr.on('data', (chunk) => {
-        const text = chunk.toString('utf8').trim();
-        if (text) {
-          this.lastStderr.push(text);
-          if (this.lastStderr.length > 20) this.lastStderr.shift();
+      }
+      if (start < chunk.length) {
+        const rem = chunk.subarray(start);
+        this.stdoutBytes += rem.length;
+        if (this.stdoutBytes > MAX_STDOUT_LINE_BYTES) {
+          this.stdoutChunks = [];
+          this.stdoutBytes = 0;
+          const err = new Error('Lean worker stdout exceeded 2 MiB limit');
+          err.statusCode = 502;
+          this.handleStdoutOverflow(err, finishReady);
+          return;
         }
-      });
-
-      child.on('error', (err) => {
-        if (this.proc === child) {
-          finishReady(err);
-          this.handleUnexpectedExit(`spawn error: ${err.message}`, true);
-        }
-      });
-
-      child.on('exit', (code, signal) => {
-        if (this.proc !== child) return;
-        const stderrTail = this.lastStderr.join(' | ');
-        const reason = `exit code=${code} signal=${signal}${stderrTail ? ` stderr=${stderrTail}` : ''}`;
-        if (!settled) {
-          finishReady(new Error(`Lean worker #${this.workerId} exited before ready (${reason})`));
-        }
-        this.handleUnexpectedExit(reason, false);
-      });
+        this.stdoutChunks.push(rem);
+      }
     });
 
-    return this.readyPromise;
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString('utf8').trim();
+      if (text) {
+        this.lastStderr.push(text);
+        if (this.lastStderr.length > 20) this.lastStderr.shift();
+      }
+    });
+
+    child.on('error', (err) => {
+      if (this.proc === child) {
+        finishReady(err);
+        this.handleUnexpectedExit(`spawn error: ${err.message}`);
+      }
+    });
+
+    child.on('exit', (code, signal) => {
+      if (this.proc !== child) return;
+      const stderrTail = this.lastStderr.join(' | ');
+      const reason = `exit code=${code} signal=${signal}${stderrTail ? ` stderr=${stderrTail}` : ''}`;
+      if (!settled) {
+        finishReady(new Error(`Lean worker #${this.workerId} exited before ready (${reason})`));
+      }
+      this.handleUnexpectedExit(reason);
+    });
+
+    return pendingPromise;
   }
 
   handleStdoutOverflow(err, finishReady) {
-    this.killCurrent();
+    this.killCurrent(err);
     if (this.inFlight) {
       const failed = this.inFlight;
       this.inFlight = null;
@@ -339,8 +411,6 @@ export class LeanWorker {
     finishReady?.(err);
     if (!this.shuttingDown) {
       this.restarts += 1;
-      // Client-induced oversized output should recycle immediately without
-      // triggering exponential crash-loop backoff against healthy workers.
       this.scheduleRestart({ immediate: true });
     }
   }
@@ -353,8 +423,14 @@ export class LeanWorker {
     }
   }
 
-  killCurrent() {
+  killCurrent(reason = null) {
     this.isReady = false;
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+    }
+    const rejectPendingReady = this.rejectReady;
+    this.rejectReady = null;
     this.readyPromise = null;
     this.stdoutChunks = [];
     this.stdoutBytes = 0;
@@ -367,6 +443,9 @@ export class LeanWorker {
         // Ignore already-exited process
       }
     }
+    if (rejectPendingReady) {
+      rejectPendingReady(reason || new Error(`Lean worker #${this.workerId} stopped before ready`));
+    }
   }
 
   rejectAllQueued(err) {
@@ -377,11 +456,7 @@ export class LeanWorker {
 
   scheduleRestart({ immediate = false } = {}) {
     if (this.shuttingDown || this.proc || this.restartTimer) return;
-    // User-triggered eval timeouts on a healthy worker respawn immediately instead of
-    // inheriting crash-loop backoff, avoiding single-client global DoS on POOL_SIZE=1.
-    const delayMs = immediate
-      ? 0
-      : Math.min(5000, 250 * Math.pow(2, Math.min(this.consecutiveFailures, 5)));
+    const delayMs = this.getRestartDelayMs({ immediate });
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (!this.shuttingDown && !this.proc) {
@@ -395,8 +470,10 @@ export class LeanWorker {
     this.restartTimer.unref?.();
   }
 
-  handleUnexpectedExit(reason, skipCountIncrement = false) {
-    this.killCurrent();
+  handleUnexpectedExit(reason) {
+    const exitErr = new Error(`Lean worker #${this.workerId} crashed (${reason})`);
+    exitErr.statusCode = 503;
+    this.killCurrent(exitErr);
 
     if (this.inFlight) {
       const failed = this.inFlight;
@@ -406,39 +483,40 @@ export class LeanWorker {
         failed.retriesLeft -= 1;
         this.queue.unshift(failed);
       } else {
-        const err = new Error(`Lean worker #${this.workerId} crashed (${reason})`);
-        err.statusCode = 503;
-        failed.reject(err);
+        failed.reject(exitErr);
       }
     }
 
     if (!this.shuttingDown) {
       this.restarts += 1;
-      if (!skipCountIncrement) {
-        this.consecutiveFailures += 1;
-      }
+      this.consecutiveFailures += 1;
       this.scheduleRestart();
     } else {
-      this.rejectAllQueued(new Error('Worker shutting down'));
+      this.rejectAllQueued(makeShutdownError());
     }
   }
 
   async send(payload, options = {}) {
+    if (this.shuttingDown) {
+      throw makeShutdownError();
+    }
     const retriesLeft = options.retries ?? 0;
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     const id = `w${this.workerId}_req_${++this.reqCounter}`;
     const wire = JSON.stringify({ ...payload, id });
-    if (Buffer.byteLength(wire, 'utf8') > MAX_STDIN_LINE_BYTES) {
+    if (Buffer.byteLength(wire, 'utf8') + 1 > MAX_STDIN_LINE_BYTES) {
       const err = new Error('Request exceeds 64 KiB limit');
       err.statusCode = 413;
       throw err;
     }
 
-    // Reserve synchronously BEFORE awaiting ensureStarted() to eliminate microtask TOCTOU
     this.reserved += 1;
     let movedToQueue = false;
     try {
       await this.ensureStarted();
+      if (this.shuttingDown) {
+        throw makeShutdownError();
+      }
       return await new Promise((resolve, reject) => {
         this.reserved -= 1;
         movedToQueue = true;
@@ -453,9 +531,13 @@ export class LeanWorker {
   }
 
   drainQueue() {
+    if (this.shuttingDown) {
+      this.rejectAllQueued(makeShutdownError());
+      return;
+    }
     if (this.inFlight || this.queue.length === 0) return;
     if (!this.proc || !this.isReady || !this.proc.stdin.writable) {
-      if (!this.shuttingDown && !this.readyPromise && !this.restartTimer) {
+      if (!this.readyPromise && !this.restartTimer) {
         this.start().catch((err) => {
           this.rejectAllQueued(err);
           this.scheduleRestart();
@@ -514,16 +596,18 @@ export class LeanWorker {
 
   shutdown() {
     this.shuttingDown = true;
+    const shutdownErr = makeShutdownError();
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
     if (this.inFlight) {
       clearTimeout(this.inFlight.timer);
-      this.inFlight.reject(new Error('Worker shutting down'));
+      const item = this.inFlight;
       this.inFlight = null;
+      item.reject(shutdownErr);
     }
-    this.rejectAllQueued(new Error('Worker shutting down'));
-    this.killCurrent();
+    this.rejectAllQueued(shutdownErr);
+    this.killCurrent(shutdownErr);
   }
 }

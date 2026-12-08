@@ -1,8 +1,4 @@
-/**
- * Strict AST & request payload validators matching Lean's `ProofScratch.Engine.Ast` limits.
- */
-
-export const MAX_BODY_BYTES = 64 * 1024;
+export const MAX_BODY_BYTES = 64 * 1024 - 1024;
 export const MAX_AST_NODES = 64;
 export const MAX_AST_DEPTH = 6;
 export const MAX_TERM_DEPTH = 5;
@@ -12,6 +8,23 @@ export const MAX_OCC_INDEX = 64;
 export const MAX_NUMERIC_LIT = 50;
 export const MAX_IDENT_LEN = 64;
 export const ID_PATTERN = /^[a-z0-9_]{1,40}$/;
+
+const ALLOWED_ATOM_TERM_KEYS = new Set(['atom']);
+const ALLOWED_APP_TERM_KEYS = new Set(['head', 'op', 'args']);
+const ALLOWED_STEP_KEYS = new Set([
+  'uid',
+  'kind',
+  'op',
+  'rule',
+  'rev',
+  'args',
+  'occ',
+  'target',
+  'expr',
+  'witness',
+  'name',
+  'branches',
+]);
 
 export function validateSafeTerm(term, depth = 0, counter = { nodes: 0 }) {
   if (depth > MAX_TERM_DEPTH) return 'Expression exceeds maximum nesting depth.';
@@ -31,7 +44,11 @@ export function validateSafeTerm(term, depth = 0, counter = { nodes: 0 }) {
     return null;
   }
   if (term && typeof term === 'object' && !Array.isArray(term)) {
-    if (term.atom !== undefined) {
+    const keys = Object.keys(term);
+    if (Object.hasOwn(term, 'atom') && term.atom !== undefined) {
+      for (const k of keys) {
+        if (!ALLOWED_ATOM_TERM_KEYS.has(k)) return `Unknown field '${k}' on term.`;
+      }
       if (typeof term.atom === 'string') {
         const t = term.atom.trim();
         if (!t) return 'Empty atom token.';
@@ -45,12 +62,26 @@ export function validateSafeTerm(term, depth = 0, counter = { nodes: 0 }) {
       }
       return 'Invalid atom type.';
     }
-    const rawHead =
-      typeof term.head === 'string'
-        ? term.head
-        : typeof term.op === 'string'
-          ? term.op
-          : '';
+
+    for (const k of keys) {
+      if (!ALLOWED_APP_TERM_KEYS.has(k)) return `Unknown field '${k}' on term.`;
+    }
+    if (depth + 1 > MAX_TERM_DEPTH) {
+      return 'Expression exceeds maximum nesting depth.';
+    }
+
+    let rawHead = '';
+    if (term.head !== undefined && term.head !== null) {
+      if (typeof term.head !== 'string') return "Term 'head' must be a string.";
+      rawHead = term.head;
+      if (term.op !== undefined && term.op !== null && typeof term.op !== 'string') {
+        return "Term 'op' must be a string.";
+      }
+    } else if (term.op !== undefined && term.op !== null) {
+      if (typeof term.op !== 'string') return "Term 'op' must be a string.";
+      rawHead = term.op;
+    }
+
     const head = rawHead.trim();
     if (!head || head.length > MAX_IDENT_LEN) return 'Invalid term head.';
     if (term.args !== undefined && term.args !== null) {
@@ -67,6 +98,25 @@ export function validateSafeTerm(term, depth = 0, counter = { nodes: 0 }) {
   return 'Invalid SafeTerm structure.';
 }
 
+export function sanitizeSafeTerm(term) {
+  if (typeof term === 'string' || typeof term === 'number') {
+    return term;
+  }
+  if (Object.hasOwn(term, 'atom') && term.atom !== undefined) {
+    return { atom: term.atom };
+  }
+  const out = {};
+  if (typeof term.head === 'string') {
+    out.head = term.head;
+  } else if (typeof term.op === 'string') {
+    out.op = term.op;
+  }
+  if (Array.isArray(term.args)) {
+    out.args = term.args.map((a) => sanitizeSafeTerm(a));
+  }
+  return out;
+}
+
 export function validateStepsPayload(steps, depth = 1, counter = { nodes: 0 }) {
   if (!Array.isArray(steps)) return 'Steps must be an array.';
   if (steps.length > 0 && depth > MAX_AST_DEPTH) {
@@ -74,6 +124,11 @@ export function validateStepsPayload(steps, depth = 1, counter = { nodes: 0 }) {
   }
   for (const s of steps) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return 'Each step must be an object.';
+    for (const k of Object.keys(s)) {
+      if (!ALLOWED_STEP_KEYS.has(k)) {
+        return `Unknown field '${k}' on step.`;
+      }
+    }
     counter.nodes += 1;
     if (counter.nodes > MAX_AST_NODES) {
       return `Proof stack exceeds max blocks (${MAX_AST_NODES}).`;
@@ -128,6 +183,24 @@ export function validateStepsPayload(steps, depth = 1, counter = { nodes: 0 }) {
     }
   }
   return null;
+}
+
+export function sanitizeStepsPayload(steps) {
+  return steps.map((s) => {
+    const out = { kind: s.kind };
+    for (const field of ['uid', 'op', 'rule', 'target', 'name']) {
+      if (typeof s[field] === 'string') out[field] = s[field];
+    }
+    if (typeof s.rev === 'boolean') out.rev = s.rev;
+    if (Number.isInteger(s.occ)) out.occ = s.occ;
+    if (Array.isArray(s.args)) out.args = s.args.map((a) => sanitizeSafeTerm(a));
+    if (s.expr !== undefined && s.expr !== null) out.expr = sanitizeSafeTerm(s.expr);
+    if (s.witness !== undefined && s.witness !== null) out.witness = sanitizeSafeTerm(s.witness);
+    if (Array.isArray(s.branches)) {
+      out.branches = s.branches.map((br) => sanitizeStepsPayload(br));
+    }
+    return out;
+  });
 }
 
 export function validateEvalRequestBody(body) {
