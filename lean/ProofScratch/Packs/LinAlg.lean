@@ -313,7 +313,7 @@ def linalgPack : GamePack := {
     { symbol := "+", constName := ``HAdd.hAdd, arity := 2, notationKind := .binaryInfix },
     { symbol := "-", constName := ``Neg.neg, arity := 1, notationKind := .unaryPrefix },
     { symbol := "-", constName := ``HSub.hSub, arity := 2, notationKind := .binaryInfix },
-    { symbol := "•", constName := ``LinAlg.VecSpace.smul, arity := 2, notationKind := .binaryInfix },
+    { symbol := "•", constName := ``LinAlg.VecSpace.smul, arity := 2, notationKind := .binaryInfix, leanRenderName := some "VecSpace.smul" },
     { symbol := "applyMap", constName := ``LinAlg.applyMap, arity := 2, notationKind := .fnApp }
   ]
   hintObjectLabel := "vector or scalar"

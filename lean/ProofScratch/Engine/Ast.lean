@@ -180,26 +180,32 @@ private def parseSafeTermM (fuel : Nat) (j : Json) : StateT Nat (Except String) 
 def parseSafeTerm (j : Json) : Except String SafeTerm :=
   (parseSafeTermM (maxTermDepth + 1) j).run' 0
 
-partial def formatSafeTerm (t : SafeTerm) (parenthesize : Bool := false) (leanMode : Bool := false) : String :=
+partial def formatSafeTerm (t : SafeTerm) (parenthesize : Bool := false) (leanMode : Bool := false)
+    (operatorSpecs : List OperatorSpec := []) : String :=
   match t with
   | .atom tok => tok
   | .app head args =>
     let wrap (s : String) := if parenthesize then s!"({s})" else s
-    if leanMode && head == "•" && args.length == 2 then
-      let l := formatSafeTerm args[0]! true true
-      let r := formatSafeTerm args[1]! true true
-      wrap s!"VecSpace.smul {l} {r}"
-    else if (head == "+" || head == "-" || head == "*" || head == "^" || head == "•" || head == "∩" || head == "∪") && args.length == 2 then
-      let l := formatSafeTerm args[0]! true leanMode
-      let r := formatSafeTerm args[1]! true leanMode
-      wrap s!"{l} {head} {r}"
-    else if head == "-" && args.length == 1 then
-      wrap s!"-{formatSafeTerm args[0]! true leanMode}"
-    else if args.isEmpty then
-      head
-    else
-      let rendered := args.map (formatSafeTerm · true leanMode)
-      wrap s!"{head} {" ".intercalate rendered}"
+    let customRender? :=
+      if leanMode then
+        (operatorSpecs.find? fun sp => sp.symbol == head && sp.arity == args.length).bind (·.leanRenderName)
+      else none
+    match customRender? with
+    | some fnName =>
+      let rendered := args.map (formatSafeTerm · true leanMode operatorSpecs)
+      wrap s!"{fnName} {" ".intercalate rendered}"
+    | none =>
+      if (head == "+" || head == "-" || head == "*" || head == "^" || head == "•" || head == "∩" || head == "∪") && args.length == 2 then
+        let l := formatSafeTerm args[0]! true leanMode operatorSpecs
+        let r := formatSafeTerm args[1]! true leanMode operatorSpecs
+        wrap s!"{l} {head} {r}"
+      else if head == "-" && args.length == 1 then
+        wrap s!"-{formatSafeTerm args[0]! true leanMode operatorSpecs}"
+      else if args.isEmpty then
+        head
+      else
+        let rendered := args.map (formatSafeTerm · true leanMode operatorSpecs)
+        wrap s!"{head} {" ".intercalate rendered}"
 
 /-! ### Tree StepNode AST (Cumulative-Budget Parser) -/
 

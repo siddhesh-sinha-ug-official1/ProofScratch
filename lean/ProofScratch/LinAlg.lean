@@ -1,7 +1,9 @@
 /-
   ProofScratch.LinAlg
-  Self-contained, zero-Mathlib, polymorphic axiom-free Linear Algebra foundations
-  for Game Pack 4 (4 Worlds, 22 Levels):
+  Self-contained, zero-Mathlib pedagogical algebraic interfaces for Linear Algebra
+  (additive scalar/vector groups, scalar action `•`, subspaces, linear maps, and
+  symmetric bi-additive inner products — with a concrete non-trivial `Int` model below).
+  Powers Game Pack 4 (4 Worlds, 22 Kernel-Verified Levels):
     1. Vector Spaces (Axler Ch. 1)
     2. Subspaces
     3. Linear Maps & Kernel
@@ -188,5 +190,47 @@ theorem pythagoras {F V : Type} [Scalar F] [VecGroup V] [VecSpace F V] [InnerPro
   rewrite [inner_add_left, inner_add_right, inner_add_right]
   rewrite [h, ortho_symm u v h, sadd_zero, zero_sadd]
   rfl
+
+/-! ### Concrete Non-Trivial Consistency Model (`Int`, 1 ≠ 0) -/
+
+/-- Non-trivial concrete model (`Int`) proving the `Scalar`, `VecGroup`, `VecSpace`,
+    and `InnerProd` typeclass interfaces are jointly consistent (`1 ≠ 0`). -/
+theorem linAlg_nontrivial_consistent :
+    ∃ (_ : Scalar Int) (_ : VecGroup Int),
+      ∃ (_ : VecSpace Int Int), Nonempty (InnerProd Int Int) ∧ (1 : Int) ≠ (0 : Int) := by
+  letI sc : Scalar Int := {
+    szero := 0
+    sone := 1
+    sadd := Int.add
+    sneg := Int.neg
+    sadd_comm := Int.add_comm
+    sadd_assoc := Int.add_assoc
+    sadd_zero := Int.add_zero
+    zero_sadd := Int.zero_add
+    sadd_neg := Int.add_right_neg
+  }
+  letI vg : VecGroup Int := {
+    vzero := 0
+    vadd := Int.add
+    vneg := Int.neg
+    vadd_comm := Int.add_comm
+    vadd_assoc := Int.add_assoc
+    vadd_zero := Int.add_zero
+    vadd_neg := Int.add_right_neg
+  }
+  letI vs : VecSpace Int Int := {
+    smul := Int.mul
+    smul_add := Int.mul_add
+    add_smul := Int.add_mul
+    one_smul := Int.one_mul
+  }
+  let ip : InnerProd Int Int := {
+    inner := Int.mul
+    inner_symm := Int.mul_comm
+    inner_add_left := Int.add_mul
+    inner_add_right := Int.mul_add
+    inner_zero_left := Int.zero_mul
+  }
+  exact ⟨sc, vg, vs, ⟨ip⟩, by decide⟩
 
 end LinAlg

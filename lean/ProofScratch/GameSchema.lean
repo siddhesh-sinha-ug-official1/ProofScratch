@@ -17,6 +17,7 @@ structure OperatorSpec where
   constName : Lean.Name
   arity : Nat
   notationKind : OperatorNotation
+  leanRenderName : Option String := none
   deriving Repr
 
 structure RuleMeta where

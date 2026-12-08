@@ -358,7 +358,7 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
         | .error errMsg => return .error errMsg
       let arrow := if step.rev then "← " else ""
       let atStr := if tgt == "" then "" else s!" at {tgt}"
-      let termStr := formatSafeTerm termNode false true
+      let termStr := formatSafeTerm termNode false true pack.operatorSpecs
       let leanLine :=
         if step.occ > 0 then s!"rewrite (occs := .pos [{step.occ}]) [{arrow}{termStr}]{atStr}"
         else s!"rewrite [{arrow}{termStr}]{atStr}"
@@ -392,7 +392,7 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
       let eStx ← match (← buildSafeTermStx pack lvl eNode) with
         | .ok s => pure s
         | .error errMsg => return .error errMsg
-      let eStr := formatSafeTerm eNode false true
+      let eStr := formatSafeTerm eNode false true pack.operatorSpecs
       match op with
       | "exact" =>
         return .ok (← `(tactic| exact $eStx), s!"exact {eStr}", false, false)
@@ -421,7 +421,7 @@ private def buildLinearTactic (pack : GamePack) (lvl : LevelSpec) (headGoal : MV
         else
           return .error s!"Invalid binder name '{rawName}' for 'have'."
       let hId := mkIdent (Name.mkSimple chosen)
-      return .ok (← `(tactic| have $hId:ident := $eStx), s!"have {chosen} := {formatSafeTerm eNode false true}", false, false)
+      return .ok (← `(tactic| have $hId:ident := $eStx), s!"have {chosen} := {formatSafeTerm eNode false true pack.operatorSpecs}", false, false)
 
     | "intro" =>
       if !(lvl.allowedTactics.contains "intro") then
@@ -467,6 +467,50 @@ private def joinStepKey (branchKey : String) (idx : Nat) : String :=
 
 private def joinBranchKey (stepKey : String) (bIdx : Nat) : String :=
   s!"{stepKey}.b{bIdx}"
+
+/-- Runs a tactic on `headGoal` inside non-recovering elaboration with automatic
+    state rollback, error translation, and goal/context size-guard enforcement. -/
+private def runTacticChecked
+    (pack : GamePack)
+    (stepKey branchKey : String)
+    (stepIndex : Nat)
+    (op rule : String)
+    (rev : Bool)
+    (headGoal : MVarId)
+    (restGoals : List MVarId)
+    (tacStx : TSyntax `tactic)
+    (overrideFriendly? : Option String := none) :
+    TermElabM (Except TreeError (List MVarId)) := do
+  let saved ← Term.saveState
+  modifyThe Core.State fun s => { s with messages := MessageLog.empty }
+  try
+    let subgoals ← Elab.Tactic.run headGoal (Elab.Tactic.withoutRecover (Elab.Tactic.evalTactic tacStx))
+    let msgLog ← Core.getMessageLog
+    if msgLog.hasErrors then
+      saved.restore
+      let errMsgs ← msgLog.toList.filterMapM fun m => do
+        if m.severity == .error then pure (some (← m.toString)) else pure none
+      let combined := "\n".intercalate errMsgs
+      return .error {
+        stepKey, branchKey, stepIndex
+        friendly := overrideFriendly?.getD (friendlyTacticError pack op rule rev combined)
+        leanMessage := combined
+      }
+    let liveSubs ← subgoals.filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
+    match (← checkGoalSizeGuard (liveSubs ++ restGoals)) with
+    | .error sizeErr =>
+      saved.restore
+      return .error { stepKey, branchKey, stepIndex, friendly := sizeErr, leanMessage := sizeErr }
+    | .ok () =>
+      return .ok liveSubs
+  catch e =>
+    saved.restore
+    let rawMsg ← e.toMessageData.toString
+    return .error {
+      stepKey, branchKey, stepIndex
+      friendly := overrideFriendly?.getD (friendlyTacticError pack op rule rev rawMsg)
+      leanMessage := rawMsg
+    }
 
 private partial def evalBranch
     (pack : GamePack)
@@ -533,9 +577,6 @@ private partial def evalBranch
         allErrors := allErrors ++ [err]
         break
 
-      let saved ← Term.saveState
-      modifyThe Core.State fun s => { s with messages := MessageLog.empty }
-
       if op == "induction" then
         let tgtName := trimStr step.target
         if tgtName == "" then
@@ -565,25 +606,15 @@ private partial def evalBranch
           allErrors := allErrors ++ [err]
           break
         | .ok (tacStx, tName, dName, ihName) =>
-          try
-            let subgoals ← Elab.Tactic.run headGoal (Elab.Tactic.withoutRecover (Elab.Tactic.evalTactic tacStx))
-            let msgLog ← Core.getMessageLog
-            if msgLog.hasErrors then
-              saved.restore
-              let errMsgs ← msgLog.toList.filterMapM fun m => do
-                if m.severity == .error then pure (some (← m.toString)) else pure none
-              let combined := "\n".intercalate errMsgs
-              let err : TreeError := {
-                stepKey, branchKey, stepIndex := idx
-                friendly := friendlyTacticError pack "induction" "" false combined
-                leanMessage := combined
-              }
-              ownErr := some err
-              allErrors := allErrors ++ [err]
-              break
-            let liveSubs ← subgoals.filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
+          let savedInd ← Term.saveState
+          match (← runTacticChecked pack stepKey branchKey idx "induction" "" false headGoal restGoals tacStx) with
+          | .error err =>
+            ownErr := some err
+            allErrors := allErrors ++ [err]
+            break
+          | .ok liveSubs =>
             if liveSubs.length != 2 then
-              saved.restore
+              savedInd.restore
               let err : TreeError := {
                 stepKey, branchKey, stepIndex := idx
                 friendly := s!"Can only do induction on a {pack.hintObjectLabel}, not '{tName}'."
@@ -592,14 +623,6 @@ private partial def evalBranch
               ownErr := some err
               allErrors := allErrors ++ [err]
               break
-            match (← checkGoalSizeGuard (liveSubs ++ restGoals)) with
-            | .error sizeErr =>
-              saved.restore
-              let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := sizeErr, leanMessage := sizeErr }
-              ownErr := some err
-              allErrors := allErrors ++ [err]
-              break
-            | .ok () => pure ()
             let b0Key := joinBranchKey stepKey 0
             let b1Key := joinBranchKey stepKey 1
             let b0Steps := step.branches.getD 0 []
@@ -626,17 +649,6 @@ private partial def evalBranch
             curGoals := restGoals
             prevGoal := lastGoal
             lastGoal := (← extractState curGoals).goals.head?
-          catch e =>
-            saved.restore
-            let rawMsg ← e.toMessageData.toString
-            let err : TreeError := {
-              stepKey, branchKey, stepIndex := idx
-              friendly := friendlyTacticError pack "induction" "" false rawMsg
-              leanMessage := rawMsg
-            }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
 
       else if op == "cases" then
         let tgtName := trimStr step.target
@@ -662,32 +674,13 @@ private partial def evalBranch
           allErrors := allErrors ++ [err]
           break
         | .ok (tacStx, tName) =>
-          try
-            let preFVars ← getCurrentFVarIds headGoal
-            let subgoals ← Elab.Tactic.run headGoal (Elab.Tactic.withoutRecover (Elab.Tactic.evalTactic tacStx))
-            let msgLog ← Core.getMessageLog
-            if msgLog.hasErrors then
-              saved.restore
-              let errMsgs ← msgLog.toList.filterMapM fun m => do
-                if m.severity == .error then pure (some (← m.toString)) else pure none
-              let combined := "\n".intercalate errMsgs
-              let err : TreeError := {
-                stepKey, branchKey, stepIndex := idx
-                friendly := friendlyTacticError pack "cases" "" false combined
-                leanMessage := combined
-              }
-              ownErr := some err
-              allErrors := allErrors ++ [err]
-              break
-            let liveSubs ← subgoals.filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
-            match (← checkGoalSizeGuard (liveSubs ++ restGoals)) with
-            | .error sizeErr =>
-              saved.restore
-              let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := sizeErr, leanMessage := sizeErr }
-              ownErr := some err
-              allErrors := allErrors ++ [err]
-              break
-            | .ok () => pure ()
+          let preFVars ← getCurrentFVarIds headGoal
+          match (← runTacticChecked pack stepKey branchKey idx "cases" "" false headGoal restGoals tacStx) with
+          | .error err =>
+            ownErr := some err
+            allErrors := allErrors ++ [err]
+            break
+          | .ok liveSubs =>
             let mut renamedSubs : List (MVarId × String × String × String × List String) := []
             for sg in liveSubs do
               renamedSubs := renamedSubs ++ [← renameCasesSubgoal preFVars sg]
@@ -749,51 +742,30 @@ private partial def evalBranch
               curGoals := restGoals
               prevGoal := lastGoal
               lastGoal := (← extractState curGoals).goals.head?
-          catch e =>
-            saved.restore
-            let rawMsg ← e.toMessageData.toString
-            let err : TreeError := {
-              stepKey, branchKey, stepIndex := idx
-              friendly := friendlyTacticError pack "cases" "" false rawMsg
-              leanMessage := rawMsg
-            }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
 
       else if op == "constructor" then
-        try
-          let isAndOrIff ← headGoal.withContext do
-            let tgt ← whnf (← instantiateMVars (← headGoal.getType))
-            pure (tgt.isAppOf ``And || tgt.isAppOf ``Iff)
-          if !isAndOrIff then
-            let err : TreeError := {
-              stepKey, branchKey, stepIndex := idx
-              friendly := "constructor only splits 'and' (∧) or 'iff' (↔) goals. Use 'use' for ∃ / ≤!"
-              leanMessage := "target is not And or Iff"
-            }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
-          let tacStx ← `(tactic| constructor)
-          let subgoals ← Elab.Tactic.run headGoal (Elab.Tactic.withoutRecover (Elab.Tactic.evalTactic tacStx))
-          let msgLog ← Core.getMessageLog
-          if msgLog.hasErrors then
-            saved.restore
-            let errMsgs ← msgLog.toList.filterMapM fun m => do
-              if m.severity == .error then pure (some (← m.toString)) else pure none
-            let combined := "\n".intercalate errMsgs
-            let err : TreeError := {
-              stepKey, branchKey, stepIndex := idx
-              friendly := "constructor doesn't fit this goal."
-              leanMessage := combined
-            }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
-          let liveSubs ← subgoals.filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
+        let isAndOrIff ← headGoal.withContext do
+          let tgt ← whnf (← instantiateMVars (← headGoal.getType))
+          pure (tgt.isAppOf ``And || tgt.isAppOf ``Iff)
+        if !isAndOrIff then
+          let err : TreeError := {
+            stepKey, branchKey, stepIndex := idx
+            friendly := "constructor only splits 'and' (∧) or 'iff' (↔) goals. Use 'use' for ∃ / ≤!"
+            leanMessage := "target is not And or Iff"
+          }
+          ownErr := some err
+          allErrors := allErrors ++ [err]
+          break
+        let tacStx ← `(tactic| constructor)
+        let savedCtor ← Term.saveState
+        match (← runTacticChecked pack stepKey branchKey idx "constructor" "" false headGoal restGoals tacStx (some "constructor doesn't fit this goal.")) with
+        | .error err =>
+          ownErr := some err
+          allErrors := allErrors ++ [err]
+          break
+        | .ok liveSubs =>
           if liveSubs.length != 2 then
-            saved.restore
+            savedCtor.restore
             let err : TreeError := {
               stepKey, branchKey, stepIndex := idx
               friendly := "constructor didn't produce two subgoals."
@@ -802,14 +774,6 @@ private partial def evalBranch
             ownErr := some err
             allErrors := allErrors ++ [err]
             break
-          match (← checkGoalSizeGuard (liveSubs ++ restGoals)) with
-          | .error sizeErr =>
-            saved.restore
-            let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := sizeErr, leanMessage := sizeErr }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
-          | .ok () => pure ()
           let b0Key := joinBranchKey stepKey 0
           let b1Key := joinBranchKey stepKey 1
           let out0 ← evalBranch pack lvl b0Key "left" "left goal" [liveSubs[0]!] (step.branches.getD 0 []) (indent ++ "  ")
@@ -832,13 +796,6 @@ private partial def evalBranch
           curGoals := restGoals
           prevGoal := lastGoal
           lastGoal := (← extractState curGoals).goals.head?
-        catch e =>
-          saved.restore
-          let rawMsg ← e.toMessageData.toString
-          let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := "constructor doesn't fit this goal.", leanMessage := rawMsg }
-          ownErr := some err
-          allErrors := allErrors ++ [err]
-          break
       else
         let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := s!"Unknown branch block '{op}'.", leanMessage := s!"unknown branch {op}" }
         ownErr := some err
@@ -847,7 +804,6 @@ private partial def evalBranch
 
     else
       -- Linear tactic step
-      let saved ← Term.saveState
       match (← buildLinearTactic pack lvl headGoal step) with
       | .error msg =>
         let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := msg, leanMessage := msg }
@@ -855,51 +811,21 @@ private partial def evalBranch
         allErrors := allErrors ++ [err]
         break
       | .ok (tacStx, line, stepRev, stepArg) =>
-        modifyThe Core.State fun s => { s with messages := MessageLog.empty }
-        try
-          let newSubgoals ← Elab.Tactic.run headGoal (Elab.Tactic.withoutRecover (Elab.Tactic.evalTactic tacStx))
-          let msgLog ← Core.getMessageLog
-          if msgLog.hasErrors then
-            saved.restore
-            let errMsgs ← msgLog.toList.filterMapM fun m => do
-              if m.severity == .error then pure (some (← m.toString)) else pure none
-            let combined := "\n".intercalate errMsgs
-            let err : TreeError := {
-              stepKey, branchKey, stepIndex := idx
-              friendly := friendlyTacticError pack op step.rule step.rev combined
-              leanMessage := combined
-            }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
-          let liveAll ← (newSubgoals ++ restGoals).filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
-          match (← checkGoalSizeGuard liveAll) with
-          | .error sizeErr =>
-            saved.restore
-            let err : TreeError := { stepKey, branchKey, stepIndex := idx, friendly := sizeErr, leanMessage := sizeErr }
-            ownErr := some err
-            allErrors := allErrors ++ [err]
-            break
-          | .ok () =>
-            curGoals := liveAll
-            usedRev := usedRev || stepRev
-            usedArg := usedArg || stepArg
-            leanLines := leanLines ++ [s!"{indent}{line}"]
-            let snapState ← extractState curGoals
-            allSnaps := allSnaps ++ [{ stepKey, stepIndex := idx, leanLine := line, state := snapState }]
-            prevGoal := lastGoal
-            lastGoal := snapState.goals.head?
-        catch e =>
-          saved.restore
-          let rawMsg ← e.toMessageData.toString
-          let err : TreeError := {
-            stepKey, branchKey, stepIndex := idx
-            friendly := friendlyTacticError pack op step.rule step.rev rawMsg
-            leanMessage := rawMsg
-          }
+        match (← runTacticChecked pack stepKey branchKey idx op step.rule step.rev headGoal restGoals tacStx) with
+        | .error err =>
           ownErr := some err
           allErrors := allErrors ++ [err]
           break
+        | .ok newSubgoals =>
+          let liveAll ← (newSubgoals ++ restGoals).filterM fun g => do pure !(← g.isAssignedOrDelayedAssigned)
+          curGoals := liveAll
+          usedRev := usedRev || stepRev
+          usedArg := usedArg || stepArg
+          leanLines := leanLines ++ [s!"{indent}{line}"]
+          let snapState ← extractState curGoals
+          allSnaps := allSnaps ++ [{ stepKey, stepIndex := idx, leanLine := line, state := snapState }]
+          prevGoal := lastGoal
+          lastGoal := snapState.goals.head?
     idx := idx + 1
 
   let finalUnsolved := branchSplitUnsolved ++ curGoals

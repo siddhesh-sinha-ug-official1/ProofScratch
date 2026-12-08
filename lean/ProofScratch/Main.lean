@@ -35,15 +35,15 @@ def findPack? (packId : String) : Option GamePack :=
   allPacks.find? (·.id == packId)
 
 private def buildPacksPayload (env : Environment) : IO Json := do
-  let mut packJsons : List Json := []
+  let mut packJsons : Array Json := #[]
   for pack in allPacks do
-    let mut worldJsons : List Json := []
+    let mut worldJsons : Array Json := #[]
     for world in pack.worlds do
-      let mut lvlJsons : List Json := []
+      let mut lvlJsons : Array Json := #[]
       for lvl in world.levels do
         let ev ← evalLevel env pack lvl []
-        lvlJsons := lvlJsons ++ [levelMetaToJson lvl ev.initial ev.leanTheoremHeader]
-      worldJsons := worldJsons ++ [Json.mkObj [
+        lvlJsons := lvlJsons.push (levelMetaToJson lvl ev.initial ev.leanTheoremHeader)
+      worldJsons := worldJsons.push (Json.mkObj [
         ("id", Json.str world.id),
         ("title", Json.str world.title),
         ("shortTitle", Json.str world.shortTitle),
@@ -51,21 +51,21 @@ private def buildPacksPayload (env : Environment) : IO Json := do
         ("icon", Json.str world.icon),
         ("tier", Json.num world.tier),
         ("requires", Json.arr (world.requires.map Json.str).toArray),
-        ("levels", Json.arr lvlJsons.toArray)
-      ]]
-    packJsons := packJsons ++ [Json.mkObj [
+        ("levels", Json.arr lvlJsons)
+      ])
+    packJsons := packJsons.push (Json.mkObj [
       ("id", Json.str pack.id),
       ("title", Json.str pack.title),
       ("subtitle", Json.str pack.subtitle),
       ("openNamespaces", Json.arr (pack.openNamespaces.map fun ns => Json.str ns.toString).toArray),
       ("operators", Json.arr (pack.operators.map Json.str).toArray),
       ("rules", Json.arr (pack.rules.map ruleMetaToJson).toArray),
-      ("worlds", Json.arr worldJsons.toArray)
-    ]]
+      ("worlds", Json.arr worldJsons)
+    ])
   pure <| Json.mkObj [
     ("ok", Json.bool true),
     ("leanVersion", Json.str Lean.versionString),
-    ("packs", Json.arr packJsons.toArray)
+    ("packs", Json.arr packJsons)
   ]
 
 private def extractReqIdBestEffort (line : String) : String :=
@@ -127,7 +127,10 @@ private def handleLine (env : Environment) (packsCache : IO.Ref (Option Json)) (
     | other =>
       pure <| Json.mkObj [("id", Json.str reqId), ("ok", Json.bool false), ("error", Json.str s!"Unknown command '{other}'")]
 
-/-! ### Bounded Chunked Stdin Framing (64 KiB cap, 128 KiB drain-or-exit) -/
+/-! ### Bounded Stdin Framing (64 KiB cap, 128 KiB drain-or-exit)
+    Note: `stdin.read 1` pulls from libc's buffered `FILE*` without blocking past `\n`
+    on a persistent NDJSON pipe (unlike `stdin.read 4096`, whose `fread` waits for EOF
+    or 4096 bytes), while enforcing a strict 64 KiB memory bound before JSON parsing. -/
 
 private inductive BoundedLineResult where
   | eof
