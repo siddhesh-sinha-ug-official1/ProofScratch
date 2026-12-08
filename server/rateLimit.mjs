@@ -10,6 +10,59 @@ export function normalizeIp(ip) {
   return s.startsWith('::ffff:') ? s.slice(7) : s;
 }
 
+/**
+ * Expands a valid IPv6 literal into 8 16-bit hex groups and returns its `/64`
+ * prefix (`h0:h1:h2:h3::/64`) so rotating interface IDs within a single `/64`
+ * allocation cannot bypass per-IP rate/concurrency caps or thrash the LRU map.
+ * Loopback (`::1`) and IPv4 addresses are returned normalized as-is.
+ */
+export function bucketKeyForIp(ip) {
+  const norm = normalizeIp(ip).toLowerCase();
+  if (!norm || norm === '::1' || net.isIP(norm) !== 6) {
+    return norm;
+  }
+  const zoneIdx = norm.indexOf('%');
+  const bare = zoneIdx >= 0 ? norm.slice(0, zoneIdx) : norm;
+  const halves = bare.split('::');
+  if (halves.length > 2) return norm;
+
+  const parseSide = (part) => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out = [];
+    for (const tok of tokens) {
+      if (tok.includes('.')) {
+        const octets = tok.split('.').map(Number);
+        if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+          return null;
+        }
+        out.push(((octets[0] << 8) | octets[1]).toString(16));
+        out.push(((octets[2] << 8) | octets[3]).toString(16));
+      } else {
+        const v = Number.parseInt(tok, 16);
+        if (!Number.isInteger(v) || v < 0 || v > 0xffff) return null;
+        out.push(v.toString(16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(halves[0]);
+  if (!left) return norm;
+  let groups;
+  if (halves.length === 2) {
+    const right = parseSide(halves[1]);
+    if (!right) return norm;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 0) return norm;
+    groups = [...left, ...Array(missing).fill('0'), ...right];
+  } else {
+    groups = left;
+  }
+  if (groups.length !== 8) return norm;
+  return `${groups.slice(0, 4).join(':')}::/64`;
+}
+
 export function isLoopbackIp(ip) {
   const norm = normalizeIp(ip);
   return norm === '127.0.0.1' || norm === '::1';
@@ -54,7 +107,8 @@ export class RateLimiter {
   }
 
   getClientIp(req) {
-    const peer = req.socket?.remoteAddress || '127.0.0.1';
+    const peer = req.socket?.remoteAddress || '';
+    if (!peer) return '';
     if (this.trustProxy === 'fly' && isFlyBridgeOr6pnPeer(peer)) {
       const flyIp = String(req.headers['fly-client-ip'] || '').trim();
       if (flyIp && net.isIP(flyIp) !== 0) return normalizeIp(flyIp);
@@ -78,11 +132,12 @@ export class RateLimiter {
 
   consumeToken(ip, cost = 1, { exempt = false } = {}) {
     if (exempt) return true;
+    const key = bucketKeyForIp(ip);
     const isLan = this.isLanDirectClient(ip);
     const burst = isLan ? this.rateBurstLan : this.rateBurstPublic;
     const refill = isLan ? this.rateRefillLan : this.rateRefillPublic;
     const now = Date.now();
-    let bucket = this.ipBuckets.get(ip);
+    let bucket = this.ipBuckets.get(key);
     if (!bucket) {
       if (this.ipBuckets.size >= this.maxRateEntries) {
         const cutoff = now - 5 * 60 * 1000;
@@ -100,11 +155,11 @@ export class RateLimiter {
         }
       }
       bucket = { tokens: burst, last: now };
-      this.ipBuckets.set(ip, bucket);
+      this.ipBuckets.set(key, bucket);
     } else {
       // Refresh insertion order for true LRU eviction
-      this.ipBuckets.delete(ip);
-      this.ipBuckets.set(ip, bucket);
+      this.ipBuckets.delete(key);
+      this.ipBuckets.set(key, bucket);
     }
     const elapsedSec = Math.max(0, (now - bucket.last) / 1000);
     bucket.tokens = Math.min(burst, bucket.tokens + elapsedSec * refill);
@@ -115,27 +170,28 @@ export class RateLimiter {
   }
 
   tryAcquireConcurrency(ip, { exempt = false } = {}) {
+    const key = bucketKeyForIp(ip);
     const maxConc = exempt
       ? Number.POSITIVE_INFINITY
       : this.isLanDirectClient(ip)
         ? this.maxConcurrentLan
         : this.maxConcurrentPublic;
-    const current = this.ipInFlight.get(ip) || 0;
+    const current = this.ipInFlight.get(key) || 0;
     if (current >= maxConc) return null;
 
-    this.ipInFlight.set(ip, current + 1);
+    this.ipInFlight.set(key, current + 1);
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const next = (this.ipInFlight.get(ip) || 1) - 1;
-      if (next <= 0) this.ipInFlight.delete(ip);
-      else this.ipInFlight.set(ip, next);
+      const next = (this.ipInFlight.get(key) || 1) - 1;
+      if (next <= 0) this.ipInFlight.delete(key);
+      else this.ipInFlight.set(key, next);
     };
   }
 
   getInFlightCount(ip) {
-    return this.ipInFlight.get(ip) || 0;
+    return this.ipInFlight.get(bucketKeyForIp(ip)) || 0;
   }
 
   close() {

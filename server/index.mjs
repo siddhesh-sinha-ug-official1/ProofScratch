@@ -1,10 +1,12 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { PROJECT_ROOT } from './leanWorker.mjs';
 import { ServerMetrics } from './metrics.mjs';
-import { RateLimiter } from './rateLimit.mjs';
+import { isLoopbackIp, RateLimiter } from './rateLimit.mjs';
 import { createStaticAssetServer, CSP_HEADER } from './staticAssets.mjs';
 import {
   MAX_BODY_BYTES,
@@ -15,6 +17,13 @@ import {
 import { WorkerPool } from './workerPool.mjs';
 
 export { validateSafeTerm, validateStepsPayload };
+
+function constantTimeEquals(a, b) {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 function listLanIpv4Addresses() {
   const ips = [];
@@ -106,6 +115,8 @@ export function createProofScratchServer(options = {}) {
   const trustProxy = options.trustProxy ?? process.env.TRUST_PROXY ?? '';
   const isProd = options.isProd ?? process.env.NODE_ENV === 'production';
   const logRequests = options.logRequests ?? process.env.LOG_JSON === '1';
+  const metricsToken = String(options.metricsToken ?? process.env.METRICS_TOKEN ?? '').trim();
+  const metricsPublic = options.metricsPublic ?? process.env.METRICS_PUBLIC === '1';
   const distDir = options.distDir ?? path.join(PROJECT_ROOT, 'app', 'build', 'web');
   const ownsPool = !options.pool;
   const pool =
@@ -120,6 +131,7 @@ export function createProofScratchServer(options = {}) {
   const rateLimiter = new RateLimiter({ host, trustProxy });
   const metrics = new ServerMetrics({ startedAt, logRequests });
   let cachedPacks = null;
+  let cachedPacksWire = null;
   let packsPromise = null;
   let warming = true;
 
@@ -130,9 +142,10 @@ export function createProofScratchServer(options = {}) {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Content-Security-Policy', CSP_HEADER);
     const origin = req.headers.origin;
+    let corsAllowed = false;
     if (process.env.CORS_ALLOW_ALL === '1' && origin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      corsAllowed = true;
     } else if (
       origin &&
       (/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin) ||
@@ -141,9 +154,29 @@ export function createProofScratchServer(options = {}) {
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
+      corsAllowed = true;
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (corsAllowed || req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+  }
+
+  function isMetricsAuthorized(req) {
+    if (metricsToken) {
+      const auth = String(req.headers.authorization || '');
+      const prefix = 'Bearer ';
+      if (!auth.startsWith(prefix)) return { ok: false, status: 401 };
+      return constantTimeEquals(auth.slice(prefix.length).trim(), metricsToken)
+        ? { ok: true }
+        : { ok: false, status: 401 };
+    }
+    if (metricsPublic) return { ok: true };
+    const hasForwardedHeader = Boolean(req.headers['fly-client-ip'] || req.headers['x-forwarded-for']);
+    if (!hasForwardedHeader && isLoopbackIp(req.socket?.remoteAddress || '')) {
+      return { ok: true };
+    }
+    return { ok: false, status: 403 };
   }
 
   function sendJson(res, statusCode, body, extraHeaders = {}, isHead = false) {
@@ -168,6 +201,10 @@ export function createProofScratchServer(options = {}) {
         .then((res) => {
           if (res && res.ok === true && Array.isArray(res.packs)) {
             cachedPacks = res;
+            const rawBuf = Buffer.from(JSON.stringify(res), 'utf8');
+            const gzipBuf = gzipSync(rawBuf, { level: 6 });
+            const hash = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 16);
+            cachedPacksWire = { rawBuf, gzipBuf, etag: `W/"${hash}"` };
           }
           return res;
         })
@@ -217,7 +254,15 @@ export function createProofScratchServer(options = {}) {
       return;
     }
 
-    res.once('close', releaseInFlight);
+    // Abort queued tasks if the client disconnects, but keep the per-IP concurrency
+    // lease held until the Lean evaluation actually settles so abort-spam cannot
+    // bypass maxConcurrentPublic and flood the worker pool with orphaned work.
+    const abortCtrl = new AbortController();
+    const onClientAbort = () => {
+      if (!res.writableEnded) abortCtrl.abort();
+    };
+    req.once('aborted', onClientAbort);
+    res.once('close', onClientAbort);
     const evalStart = Date.now();
     try {
       const body = await readJsonBody(req);
@@ -235,7 +280,7 @@ export function createProofScratchServer(options = {}) {
           levelId: body.levelId,
           steps: body.steps,
         },
-        { retries: 0 }
+        { retries: 0, signal: abortCtrl.signal }
       );
       const durationMs = Date.now() - evalStart;
       if (result && result.ok === false) {
@@ -257,6 +302,9 @@ export function createProofScratchServer(options = {}) {
       sendJson(res, 200, result);
     } catch (err) {
       const durationMs = Date.now() - evalStart;
+      if (err?.code === 'ABORT_ERR') {
+        return;
+      }
       if (err?.code === 'LEAN_TIMEOUT') {
         err.statusCode = 504;
         err.expose = true;
@@ -269,7 +317,8 @@ export function createProofScratchServer(options = {}) {
       }
       throw err;
     } finally {
-      res.off('close', releaseInFlight);
+      req.off('aborted', onClientAbort);
+      res.off('close', onClientAbort);
       releaseInFlight();
     }
   }
@@ -333,6 +382,17 @@ export function createProofScratchServer(options = {}) {
           sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, OPTIONS' });
           return;
         }
+        const auth = isMetricsAuthorized(req);
+        if (!auth.ok) {
+          sendJson(
+            res,
+            auth.status,
+            { ok: false, error: auth.status === 401 ? 'Unauthorized' : 'Forbidden' },
+            auth.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {},
+            req.method === 'HEAD'
+          );
+          return;
+        }
         sendJson(
           res,
           200,
@@ -351,7 +411,40 @@ export function createProofScratchServer(options = {}) {
           sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, OPTIONS' });
           return;
         }
+        const clientIp = rateLimiter.getClientIp(req);
+        const exemptLoopback = rateLimiter.isDirectLoopbackPeer(req);
+        if (!rateLimiter.consumeToken(clientIp, 1, { exempt: exemptLoopback })) {
+          metrics.recordRateLimited();
+          sendJson(res, 429, { ok: false, error: 'Too many requests. Please slow down.' }, { 'Retry-After': '1' });
+          return;
+        }
         const packs = await getPacksCached();
+        if (packs?.ok === true && cachedPacksWire) {
+          const isHead = req.method === 'HEAD';
+          const varyHeader = 'Origin, Accept-Encoding';
+          if (req.headers['if-none-match'] === cachedPacksWire.etag) {
+            res.writeHead(304, {
+              ETag: cachedPacksWire.etag,
+              'Cache-Control': 'private, max-age=60',
+              Vary: varyHeader,
+            });
+            res.end();
+            return;
+          }
+          const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+          const payloadBuf = acceptsGzip ? cachedPacksWire.gzipBuf : cachedPacksWire.rawBuf;
+          const headers = {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': payloadBuf.length,
+            'Cache-Control': 'private, max-age=60',
+            ETag: cachedPacksWire.etag,
+            Vary: varyHeader,
+          };
+          if (acceptsGzip) headers['Content-Encoding'] = 'gzip';
+          res.writeHead(200, headers);
+          res.end(isHead ? undefined : payloadBuf);
+          return;
+        }
         sendJson(res, packs?.ok === true ? 200 : 503, packs, {}, req.method === 'HEAD');
         return;
       }

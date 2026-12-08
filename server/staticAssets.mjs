@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 const gzipAsync = promisify(gzip);
 
-const MAX_TEXT_CACHE_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_CACHE_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CACHE_TOTAL_BYTES = 8 * 1024 * 1024;
 
 const MIME_TYPES = {
@@ -26,6 +26,8 @@ const MIME_TYPES = {
 };
 
 const TEXT_COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
+// Keep unhashed .wasm on ETag/no-cache so Flutter upgrades never mismatch JS vs CanvasKit WASM.
+const LONG_CACHE_EXTS = new Set(['.ttf', '.otf', '.woff2', '.png', '.ico']);
 const BLOCKED_STATIC_EXTS = new Set(['.map', '.symbols']);
 
 export const CSP_HEADER =
@@ -37,6 +39,7 @@ export function createStaticAssetServer({ distDir, sendJson }) {
   const distRoot = path.resolve(distDir) + path.sep;
   const serveStatic = existsSync(path.join(distDir, 'index.html'));
   const textGzipCache = new Map();
+  const inFlightGzip = new Map();
   let textGzipCacheBytes = 0;
 
   function putTextCache(key, entry) {
@@ -54,6 +57,31 @@ export function createStaticAssetServer({ distDir, sendJson }) {
     }
     textGzipCache.set(key, entry);
     textGzipCacheBytes += entry.gzipBuf.length;
+  }
+
+  /** Coalesces concurrent cold gzip requests for the same asset version to prevent thundering herds. */
+  async function getOrCompressText(cacheKey, targetFile) {
+    const cached = textGzipCache.get(cacheKey);
+    if (cached) {
+      // Refresh insertion order for LRU
+      textGzipCache.delete(cacheKey);
+      textGzipCache.set(cacheKey, cached);
+      return cached;
+    }
+    let inflight = inFlightGzip.get(cacheKey);
+    if (!inflight) {
+      inflight = (async () => {
+        const rawBuf = await readFile(targetFile);
+        const gzipBuf = await gzipAsync(rawBuf);
+        const entry = { gzipBuf };
+        putTextCache(cacheKey, entry);
+        return entry;
+      })().finally(() => {
+        inFlightGzip.delete(cacheKey);
+      });
+      inFlightGzip.set(cacheKey, inflight);
+    }
+    return inflight;
   }
 
   async function serveStaticFile(req, res, pathname) {
@@ -133,19 +161,20 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
       }
     }
 
+    const ext = path.extname(targetFile).toLowerCase();
+    const cacheControl = LONG_CACHE_EXTS.has(ext) ? 'public, max-age=86400' : 'no-cache';
     const etag = `W/"${fileStat.size}-${Math.trunc(fileStat.mtimeMs)}"`;
     const varyHeader = 'Origin, Accept-Encoding';
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, {
         ETag: etag,
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cacheControl,
         Vary: varyHeader,
       });
       res.end();
       return true;
     }
 
-    const ext = path.extname(targetFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'text/plain; charset=utf-8';
     const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
     const canTextGzip =
@@ -154,36 +183,30 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
       fileStat.size > 1024 &&
       fileStat.size <= MAX_TEXT_CACHE_FILE_BYTES;
 
-    if (req.method === 'HEAD') {
-      res.writeHead(200, {
-        'Content-Type': contentType,
-        'Content-Length': fileStat.size,
-        ETag: etag,
-        'Cache-Control': 'no-cache',
-        Vary: varyHeader,
-      });
-      res.end();
-      return true;
-    }
-
     if (canTextGzip) {
       const cacheKey = `${targetFile}:${Math.trunc(fileStat.mtimeMs)}`;
-      let entry = textGzipCache.get(cacheKey);
-      if (!entry) {
-        const rawBuf = await readFile(targetFile);
-        const gzipBuf = await gzipAsync(rawBuf);
-        entry = { gzipBuf };
-        putTextCache(cacheKey, entry);
-      }
+      const entry = await getOrCompressText(cacheKey, targetFile);
       res.writeHead(200, {
         'Content-Type': contentType,
         'Content-Length': entry.gzipBuf.length,
         'Content-Encoding': 'gzip',
         ETag: etag,
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cacheControl,
         Vary: varyHeader,
       });
-      res.end(entry.gzipBuf);
+      res.end(req.method === 'HEAD' ? undefined : entry.gzipBuf);
+      return true;
+    }
+
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': fileStat.size,
+        ETag: etag,
+        'Cache-Control': cacheControl,
+        Vary: varyHeader,
+      });
+      res.end();
       return true;
     }
 
@@ -191,7 +214,7 @@ code,pre{background:#f1f5f9;padding:2px 6px;border-radius:6px}pre{padding:12px;o
       'Content-Type': contentType,
       'Content-Length': fileStat.size,
       ETag: etag,
-      'Cache-Control': 'no-cache',
+      'Cache-Control': cacheControl,
       Vary: varyHeader,
     });
     const stream = createReadStream(targetFile);

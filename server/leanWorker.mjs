@@ -339,8 +339,9 @@ export class LeanWorker {
     finishReady?.(err);
     if (!this.shuttingDown) {
       this.restarts += 1;
-      this.consecutiveFailures += 1;
-      this.scheduleRestart();
+      // Client-induced oversized output should recycle immediately without
+      // triggering exponential crash-loop backoff against healthy workers.
+      this.scheduleRestart({ immediate: true });
     }
   }
 
@@ -374,9 +375,13 @@ export class LeanWorker {
     }
   }
 
-  scheduleRestart() {
+  scheduleRestart({ immediate = false } = {}) {
     if (this.shuttingDown || this.proc || this.restartTimer) return;
-    const delayMs = Math.min(5000, 250 * Math.pow(2, Math.min(this.consecutiveFailures, 5)));
+    // User-triggered eval timeouts on a healthy worker respawn immediately instead of
+    // inheriting crash-loop backoff, avoiding single-client global DoS on POOL_SIZE=1.
+    const delayMs = immediate
+      ? 0
+      : Math.min(5000, 250 * Math.pow(2, Math.min(this.consecutiveFailures, 5)));
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (!this.shuttingDown && !this.proc) {
@@ -468,14 +473,13 @@ export class LeanWorker {
         this.inFlight = null;
         this.killCurrent();
         this.restarts += 1;
-        this.consecutiveFailures += 1;
         const timeoutErr = new Error(
           `Lean evaluation timed out after ${item.timeoutMs}ms (worker restarted)`
         );
         timeoutErr.code = 'LEAN_TIMEOUT';
         timeoutErr.statusCode = 504;
         item.reject(timeoutErr);
-        this.scheduleRestart();
+        this.scheduleRestart({ immediate: true });
       }
     }, item.timeoutMs);
 
@@ -493,16 +497,19 @@ export class LeanWorker {
     return this.reserved + (this.inFlight ? 1 : 0) + this.queue.length;
   }
 
-  getStatus() {
-    return {
+  getStatus({ includePid = false } = {}) {
+    const status = {
       workerId: this.workerId,
       ready: this.isReady,
-      pid: this.proc?.pid ?? null,
       leanVersion: this.leanVersion,
       restarts: this.restarts,
       busy: Boolean(this.inFlight || this.reserved > 0),
       queueLength: this.queue.length,
     };
+    if (includePid) {
+      status.pid = this.proc?.pid ?? null;
+    }
+    return status;
   }
 
   shutdown() {

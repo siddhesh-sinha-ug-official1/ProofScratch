@@ -60,6 +60,7 @@ export class WorkerPool {
       while (this.pendingQueue.length > 0 && this.pendingQueue[0].deadline <= now) {
         const stale = this.pendingQueue.shift();
         clearTimeout(stale.timer);
+        stale.cleanupAbort?.();
         const err = new Error('Lean evaluation timed out waiting in queue.');
         err.statusCode = 503;
         stale.reject(err);
@@ -81,6 +82,14 @@ export class WorkerPool {
 
       const task = this.pendingQueue.shift();
       clearTimeout(task.timer);
+      task.cleanupAbort?.();
+      if (task.options?.signal?.aborted) {
+        const abortErr = new Error('Client aborted request while queued.');
+        abortErr.code = 'ABORT_ERR';
+        abortErr.statusCode = 499;
+        task.reject(abortErr);
+        continue;
+      }
       // worker.send() increments worker.reserved synchronously before returning its Promise
       worker
         .send(task.payload, task.options)
@@ -93,6 +102,12 @@ export class WorkerPool {
     if (this.shuttingDown) {
       const err = new Error('WorkerPool is shutting down.');
       err.statusCode = 503;
+      return Promise.reject(err);
+    }
+    if (options.signal?.aborted) {
+      const err = new Error('Client aborted request.');
+      err.code = 'ABORT_ERR';
+      err.statusCode = 499;
       return Promise.reject(err);
     }
     if (this.totalPending() >= this.maxPending) {
@@ -114,11 +129,29 @@ export class WorkerPool {
         reject,
         deadline: Date.now() + waitMs,
         timer: null,
+        cleanupAbort: null,
       };
+      const onAbort = () => {
+        const idx = this.pendingQueue.indexOf(entry);
+        if (idx >= 0) {
+          this.pendingQueue.splice(idx, 1);
+          clearTimeout(entry.timer);
+          entry.cleanupAbort?.();
+          const err = new Error('Client aborted request while queued.');
+          err.code = 'ABORT_ERR';
+          err.statusCode = 499;
+          entry.reject(err);
+        }
+      };
+      if (options.signal) {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+        entry.cleanupAbort = () => options.signal.removeEventListener('abort', onAbort);
+      }
       entry.timer = setTimeout(() => {
         const idx = this.pendingQueue.indexOf(entry);
         if (idx >= 0) {
           this.pendingQueue.splice(idx, 1);
+          entry.cleanupAbort?.();
           const err = new Error('Lean evaluation timed out waiting in queue.');
           err.statusCode = 503;
           entry.reject(err);
@@ -130,8 +163,8 @@ export class WorkerPool {
     });
   }
 
-  getStatus() {
-    const workers = this.workers.map((w) => w.getStatus());
+  getStatus({ includePid = false } = {}) {
+    const workers = this.workers.map((w) => w.getStatus({ includePid }));
     const readyCount = workers.filter((w) => w.ready).length;
     return {
       ok: readyCount > 0,
@@ -149,6 +182,7 @@ export class WorkerPool {
     while (this.pendingQueue.length > 0) {
       const entry = this.pendingQueue.shift();
       clearTimeout(entry.timer);
+      entry.cleanupAbort?.();
       const err = new Error('WorkerPool shutting down');
       err.statusCode = 503;
       entry.reject(err);

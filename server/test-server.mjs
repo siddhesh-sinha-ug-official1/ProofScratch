@@ -8,6 +8,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { createProofScratchServer } from './index.mjs';
 import { LeanWorker } from './leanWorker.mjs';
+import { bucketKeyForIp } from './rateLimit.mjs';
 import { WorkerPool } from './workerPool.mjs';
 
 function makeMockWorker(id, { delayMs = 20, handler = null } = {}) {
@@ -62,16 +63,17 @@ function makeMockWorker(id, { delayMs = 20, handler = null } = {}) {
         }
       })();
     },
-    getStatus() {
-      return {
+    getStatus({ includePid = false } = {}) {
+      const s = {
         workerId: this.workerId,
         ready: this.isReady,
-        pid: this.proc.pid,
         leanVersion: this.leanVersion,
         restarts: this.restarts,
         busy: Boolean(this.inFlight || this.reserved > 0),
         queueLength: this.queue.length,
       };
+      if (includePid) s.pid = this.proc.pid;
+      return s;
     },
     shutdown() {
       this.isReady = false;
@@ -88,6 +90,7 @@ function makeTempDist() {
   writeFileSync(path.join(dir, '.last_build_id'), 'secret-build-id');
   mkdirSync(path.join(dir, 'assets'), { recursive: true });
   writeFileSync(path.join(dir, 'assets', 'NOTICES'), 'Apache-2.0 Third-Party Licenses');
+  writeFileSync(path.join(dir, 'assets', 'font.ttf'), Buffer.alloc(128, 0x01));
   mkdirSync(path.join(dir, 'canvaskit'), { recursive: true });
   writeFileSync(path.join(dir, 'canvaskit', 'canvaskit.wasm'), Buffer.alloc(2048, 0x00));
   writeFileSync(path.join(dir, 'canvaskit', 'canvaskit.wasm.symbols'), 'debug-symbols');
@@ -203,13 +206,14 @@ test('HTTP API: status codes, validation, 504 timeout, 415/413/405/404, and warm
     releasePacks();
     await app.getWarmPromise();
 
-    // 2. Ready health returns 200
+    // 2. Ready health returns 200 and omits raw OS PIDs
     const readyHealth = await rawRequest(port, { path: '/api/health' });
     assert.equal(readyHealth.status, 200);
     const readyBody = JSON.parse(readyHealth.buf.toString('utf8'));
     assert.equal(readyBody.ok, true);
     assert.equal(readyBody.warming, false);
     assert.equal(readyBody.pool.leanVersion, '4.33.1');
+    assert.equal(readyBody.pool.workers[0].pid, undefined, '/api/health must not expose OS worker PIDs');
 
     // 3. Method not allowed (405) & unknown /api/* (404 JSON)
     const m405 = await rawRequest(port, { method: 'POST', path: '/api/health' });
@@ -298,19 +302,55 @@ test('HTTP API: status codes, validation, 504 timeout, 415/413/405/404, and warm
     assert.equal(headRes.status, 200);
     assert.equal(headRes.buf.length, 0);
 
+    // HEAD with Accept-Encoding: gzip must match GET gzip Content-Length & Content-Encoding
+    const headGzipRes = await rawRequest(port, {
+      method: 'HEAD',
+      path: '/main.dart.js',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(headGzipRes.status, 200);
+    assert.equal(headGzipRes.headers['content-encoding'], 'gzip');
+    assert.equal(Number(headGzipRes.headers['content-length']), jsRes.buf.length);
+    assert.equal(headGzipRes.buf.length, 0);
+
     // Extensionless assets/NOTICES must NOT fall back to index.html
     const notices = await rawRequest(port, { path: '/assets/NOTICES' });
     assert.equal(notices.status, 200);
     assert.match(notices.buf.toString('utf8'), /Apache-2\.0 Third-Party Licenses/);
 
-    // WASM streams uncompressed
+    // WASM streams uncompressed with ETag/no-cache (avoiding JS vs CanvasKit ABI mismatch across upgrades)
     const wasm = await rawRequest(port, {
       path: '/canvaskit/canvaskit.wasm',
       headers: { 'Accept-Encoding': 'gzip' },
     });
     assert.equal(wasm.status, 200);
     assert.equal(wasm.headers['content-encoding'], undefined);
+    assert.equal(wasm.headers['cache-control'], 'no-cache');
     assert.equal(wasm.buf.length, 2048);
+
+    // Static font assets stream uncompressed with 24h Cache-Control
+    const font = await rawRequest(port, {
+      path: '/assets/font.ttf',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(font.status, 200);
+    assert.equal(font.headers['content-encoding'], undefined);
+    assert.equal(font.headers['cache-control'], 'public, max-age=86400');
+
+    // /api/packs supports pre-gzipped payload & weak ETag 304 revalidation
+    const packsGzip = await rawRequest(port, {
+      path: '/api/packs',
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(packsGzip.status, 200);
+    assert.equal(packsGzip.headers['content-encoding'], 'gzip');
+    assert.ok(packsGzip.headers.etag);
+    assert.equal(JSON.parse(gunzipSync(packsGzip.buf).toString('utf8')).ok, true);
+    const packs304 = await rawRequest(port, {
+      path: '/api/packs',
+      headers: { 'If-None-Match': packsGzip.headers.etag },
+    });
+    assert.equal(packs304.status, 304);
 
     // Blocked dev artifacts, dotfile segments & Windows backslash (%5c) bypasses -> 404
     for (const blocked of [
@@ -511,4 +551,157 @@ test('LeanWorker enforces 64 KiB stdin request limit before spawning', async () 
     (err) => err?.statusCode === 413 && /64 KiB/i.test(err.message)
   );
   worker.shutdown();
+});
+
+test('Security Hardening: IPv6 /64 rate-limit bucketing, client-abort concurrency retention & /api/metrics auth', async () => {
+  assert.equal(bucketKeyForIp('2001:db8:abcd:1::42'), '2001:db8:abcd:1::/64');
+  assert.equal(bucketKeyForIp('2001:0db8:abcd:0001:ffff:1234:5678:9abc'), '2001:db8:abcd:1::/64');
+  assert.equal(bucketKeyForIp('::1'), '::1');
+  assert.equal(bucketKeyForIp('::ffff:203.0.113.5'), '203.0.113.5');
+
+  let releaseSlowEval;
+  const slowEvalGate = new Promise((r) => {
+    releaseSlowEval = r;
+  });
+  let workerEvalCalls = 0;
+
+  const pool = new WorkerPool({
+    size: 1,
+    workerFactory: (idx) =>
+      makeMockWorker(idx, {
+        delayMs: 1,
+        handler: async (payload) => {
+          if (payload.cmd === 'packs') {
+            return { ok: true, leanVersion: '4.33.1', packs: [{ id: 'nng4', worlds: [] }] };
+          }
+          workerEvalCalls += 1;
+          if (payload.worldId === 'hold_in_lean') {
+            await slowEvalGate;
+          }
+          return { ok: true, solved: true, kernelVerified: true, sorryCount: 0, errors: [], goals: [] };
+        },
+      }),
+  });
+  await pool.start();
+
+  const app = createProofScratchServer({
+    host: '127.0.0.1',
+    port: 0,
+    pool,
+    trustProxy: 'fly',
+    quiet: true,
+  });
+  const { port } = await app.start({ waitForWarm: true });
+  try {
+    // 1. /api/metrics denies non-loopback public Fly clients (403) AND refuses spoofed
+    //    Fly-Client-IP: 127.0.0.1 headers unless METRICS_TOKEN/METRICS_PUBLIC is configured
+    const forbiddenMetrics = await rawRequest(port, {
+      path: '/api/metrics',
+      headers: { 'Fly-Client-IP': '198.51.100.9' },
+    });
+    assert.equal(forbiddenMetrics.status, 403);
+    const spoofedLoopbackMetrics = await rawRequest(port, {
+      path: '/api/metrics',
+      headers: { 'Fly-Client-IP': '127.0.0.1' },
+    });
+    assert.equal(spoofedLoopbackMetrics.status, 403);
+
+    // 2. Client aborting while Lean is busy MUST keep ipInFlight charged until worker settles,
+    //    AND a second request aborted while queued MUST be cancelled before reaching the worker.
+    const slowIp = '198.51.100.77';
+    const req1 = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/api/eval',
+      headers: {
+        'Content-Type': 'application/json',
+        'Fly-Client-IP': slowIp,
+      },
+    });
+    req1.on('error', () => {});
+    req1.end(JSON.stringify({ packId: 'nng4', worldId: 'hold_in_lean', levelId: 1, steps: [] }));
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(workerEvalCalls, 1);
+    assert.equal(app.getInFlightCount(slowIp), 1);
+
+    // Queue a second request behind the busy worker, then abort it immediately while queued
+    const req2 = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/api/eval',
+      headers: {
+        'Content-Type': 'application/json',
+        'Fly-Client-IP': slowIp,
+      },
+    });
+    req2.on('error', () => {});
+    req2.end(JSON.stringify({ packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: [] }));
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(app.getInFlightCount(slowIp), 2);
+    req2.destroy();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(app.getInFlightCount(slowIp), 1, 'aborted queued request must be cancelled and release its slot');
+
+    // Now abort req1 while Lean is still executing: concurrency slot must stay at 1 until Lean finishes!
+    req1.destroy();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(app.getInFlightCount(slowIp), 1, 'aborted in-worker eval must retain ipInFlight until worker completes');
+
+    releaseSlowEval();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(app.getInFlightCount(slowIp), 0, 'ipInFlight must return to 0 once worker settles');
+    assert.equal(workerEvalCalls, 1, 'aborted queued request must never be dispatched to Lean worker');
+
+    // 3. Rotating IPv6 interface IDs within the same /64 shares one 60-burst bucket
+    let hit429 = false;
+    for (let i = 1; i <= 65; i++) {
+      const r = await rawRequest(port, {
+        method: 'POST',
+        path: '/api/eval',
+        headers: {
+          'Content-Type': 'application/json',
+          'Fly-Client-IP': `2001:db8:cafe:1::${i.toString(16)}`,
+        },
+        body: JSON.stringify({ packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: [] }),
+      });
+      if (r.status === 429) {
+        hit429 = true;
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'rotating IPv6 addresses in the same /64 must trigger 429');
+  } finally {
+    await app.close();
+  }
+
+  // 4. Bearer METRICS_TOKEN enforcement
+  const appToken = createProofScratchServer({
+    host: '127.0.0.1',
+    port: 0,
+    pool,
+    metricsToken: 'super-secret-metrics-token',
+    quiet: true,
+  });
+  const { port: pTok } = await appToken.start({ waitForWarm: true });
+  try {
+    const noAuth = await rawRequest(pTok, { path: '/api/metrics' });
+    assert.equal(noAuth.status, 401);
+    assert.equal(noAuth.headers['www-authenticate'], 'Bearer');
+    const badAuth = await rawRequest(pTok, {
+      path: '/api/metrics',
+      headers: { Authorization: 'Bearer wrong' },
+    });
+    assert.equal(badAuth.status, 401);
+    const okAuth = await rawRequest(pTok, {
+      path: '/api/metrics',
+      headers: { Authorization: 'Bearer super-secret-metrics-token' },
+    });
+    assert.equal(okAuth.status, 200);
+  } finally {
+    await appToken.close();
+    pool.shutdown();
+  }
 });
