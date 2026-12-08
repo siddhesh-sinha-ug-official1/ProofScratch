@@ -98,7 +98,7 @@ Measurements from a local Windows x64 verification run (`Lean 4.33.1`, `Flutter 
 | **Project-Compilable Peek Lean Check (158 theorems)** | `158/158` compiled with `0` errors against `import ProofScratch` in `1,051 ms` |
 | **Minimal Standalone Lean Sysroot (`lean/sysroot/`)** | `553.6 MB` uncompressed · `167.2 MB` zipped (Windows x64) |
 | **Offline Web First-Load Payload (`--no-web-resources-cdn`)** | `~9.2 MB` uncached (`~922 KB` gzipped JS/HTML + `7.1 MB` uncompressed local CanvasKit WASM + `~1.1 MB` DejaVu fonts); fonts/icons cached `24 h`, `.wasm`/app shell validated via weak `ETag` |
-| **Automated Test Gates** | `node --test server/test-server.mjs` (`7/7`) · `dart analyze --fatal-infos` (`0` issues) · `flutter test` (`47/47`) |
+| **Automated Test Gates** | `node --test server/test-server.mjs` (`8/8`) · `dart analyze --fatal-infos` (`0` issues) · `flutter test` (`47/47`) |
 
 ---
 
