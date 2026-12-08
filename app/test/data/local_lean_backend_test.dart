@@ -285,5 +285,72 @@ void main() {
       expect(sixth.ok, isFalse);
       expect(sixth.detail, contains('crashed 5 times'));
     });
+
+    test(
+        'detects bundled lean/sysroot and configures process env without elanHome',
+        () async {
+      final bundleRoot =
+          await Directory.systemTemp.createTemp('ps_bundled_sysroot_');
+      addTearDown(() async {
+        if (bundleRoot.existsSync()) {
+          await bundleRoot.delete(recursive: true);
+        }
+      });
+
+      final leanDir = Directory(p.join(bundleRoot.path, 'lean'));
+      final sysrootDir = Directory(p.join(leanDir.path, 'sysroot'));
+      final sysrootLibLean = Directory(p.join(sysrootDir.path, 'lib', 'lean'));
+      final sysrootBin = Directory(p.join(sysrootDir.path, 'bin'));
+      final engineBinDir =
+          Directory(p.join(leanDir.path, '.lake', 'build', 'bin'));
+      await sysrootLibLean.create(recursive: true);
+      await sysrootBin.create(recursive: true);
+      await engineBinDir.create(recursive: true);
+      await File(p.join(leanDir.path, 'lakefile.toml'))
+          .writeAsString('name = "proofscratch"\n');
+      await File(p.join(leanDir.path, 'lean-toolchain'))
+          .writeAsString('leanprover/lean4:v4.33.1\n');
+      final exeName = Platform.isWindows
+          ? 'proofscratch-engine.exe'
+          : 'proofscratch-engine';
+      await File(p.join(engineBinDir.path, exeName)).writeAsString('');
+
+      final detected = await detectLocalLeanEnvImpl(
+        overrideElanHome: p.join(bundleRoot.path, 'nonexistent_elan'),
+        overrideProjectDir: leanDir.path,
+      );
+      expect(detected.supportsLocal, isTrue);
+      expect(detected.hasBundledSysroot, isTrue);
+      expect(detected.engineBuilt, isTrue);
+      expect(detected.summary, contains('Standalone bundled Lean 4 engine'));
+
+      final env = buildLeanProcessEnvForTesting(
+        LeanSetupConfig(
+          mode: BackendMode.local,
+          elanHome: '',
+          toolchainName: 'leanprover--lean4---v4.33.1',
+          leanProjectDir: leanDir.path,
+          remoteUrl: '',
+        ),
+      );
+      expect(env['LEAN_SYSROOT'], p.canonicalize(sysrootDir.path));
+      expect(
+        env['LEAN_PATH'],
+        contains(p.canonicalize(sysrootLibLean.path)),
+      );
+      if (Platform.isWindows) {
+        expect(env['PATH'], contains(p.canonicalize(sysrootBin.path)));
+      } else if (Platform.isLinux) {
+        expect(
+          env['LD_LIBRARY_PATH'],
+          contains(p.canonicalize(sysrootLibLean.path)),
+        );
+      } else if (Platform.isMacOS) {
+        expect(
+          env['DYLD_LIBRARY_PATH'],
+          contains(p.canonicalize(sysrootLibLean.path)),
+        );
+      }
+    });
   });
 }

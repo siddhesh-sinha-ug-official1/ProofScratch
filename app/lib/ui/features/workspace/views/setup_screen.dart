@@ -611,8 +611,10 @@ class _SetupScreenState extends State<SetupScreen> {
                       backgroundColor: ScratchPalette.finishFill,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       textStyle: const TextStyle(
+                        fontFamily: 'DejaVuSans',
+                        fontFamilyFallback: ['DejaVuSansMono'],
                         fontSize: 15,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     onPressed: _connecting ? null : () => unawaited(_connect()),

@@ -191,12 +191,32 @@ List<InlineSpan> buildGoalDiffSpans({
   return [
     for (final seg in segments)
       if (seg.isDeletionMarker)
-        TextSpan(
-          text: seg.text,
-          style: style.copyWith(
-            backgroundColor: ScratchPalette.warnBg,
-            color: ScratchPalette.warnInk,
-            fontWeight: FontWeight.w900,
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Tooltip(
+            message: 'Term simplified here',
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: ScratchPalette.warnBg,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: ScratchPalette.warnBorder.withValues(alpha: 0.75),
+                ),
+              ),
+              child: Text(
+                seg.text,
+                style: TextStyle(
+                  fontFamily: 'DejaVuSans',
+                  fontFamilyFallback: const ['DejaVuSansMono'],
+                  fontSize: ((style.fontSize ?? 15.5) - 1.5).clamp(11.0, 18.0),
+                  color: ScratchPalette.warnInk,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                ),
+              ),
+            ),
           ),
         )
       else if (seg.changed)

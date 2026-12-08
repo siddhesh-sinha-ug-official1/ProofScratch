@@ -71,84 +71,86 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
       title: '$kAppName — Lean 4 Block Prover',
       debugShowCheckedModeBanner: false,
       theme: buildProofScratchTheme(),
-      home: ListenableBuilder(
-        listenable: _vm,
-        builder: (context, _) {
+      home: Builder(
+        builder: (context) {
           final isNarrow = MediaQuery.sizeOf(context).width < 520;
-          final warning = _vm.storageCorruptionWarning;
-
           return Scaffold(
             appBar: AppBar(
               titleSpacing: 14,
-              title: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: _vm.packsResponse != null ? _vm.openHub : null,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.extension_rounded, size: 22),
-                    SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        kAppName,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.3,
+              title: ValueListenableBuilder<AppChromeState>(
+                valueListenable: _vm.chromeListenable,
+                builder: (context, chrome, _) => InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: chrome.hasPacks ? _vm.openHub : null,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.extension_rounded, size: 22),
+                      SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          kAppName,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.3,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               actions: [
-                // Live Lean Engine Badge (high-contrast dark scrim on blue AppBar)
+                // Live Lean Engine Badge (scoped to chromeListenable — skips block-edit rebuilds)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Semantics(
-                    button: true,
-                    label:
-                        'Lean 4 connection status: ${_vm.connectionBadgeLabel}',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: _vm.openSetup,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: ScratchPalette.darkPillScrim,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.35),
+                  child: ValueListenableBuilder<AppChromeState>(
+                    valueListenable: _vm.chromeListenable,
+                    builder: (context, chrome, _) => Semantics(
+                      button: true,
+                      label: 'Lean 4 connection status: ${chrome.badgeLabel}',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: _vm.openSetup,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _vm.health.ok
-                                    ? const Color(0xFF4ADE80)
-                                    : const Color(0xFFFBBF24),
-                              ),
+                          decoration: BoxDecoration(
+                            color: ScratchPalette.darkPillScrim,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.35),
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              isNarrow
-                                  ? (_vm.health.ok ? 'Lean 4' : 'Setup')
-                                  : _vm.connectionBadgeLabel,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: chrome.healthOk
+                                      ? const Color(0xFF4ADE80)
+                                      : const Color(0xFFFBBF24),
+                                ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              Text(
+                                isNarrow
+                                    ? (chrome.healthOk ? 'Lean 4' : 'Setup')
+                                    : chrome.badgeLabel,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -219,51 +221,71 @@ class _ProofScratchAppState extends State<ProofScratchApp> {
             ),
             body: Column(
               children: [
-                if (warning != null)
-                  MaterialBanner(
-                    backgroundColor: ScratchPalette.warnBg,
-                    leading: const Icon(
-                      Icons.warning_amber_rounded,
-                      color: ScratchPalette.warnInk,
-                    ),
-                    content: Text(
-                      warning,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                ValueListenableBuilder<String?>(
+                  valueListenable: _vm.storageWarningListenable,
+                  builder: (context, warning, _) {
+                    if (warning == null) return const SizedBox.shrink();
+                    return MaterialBanner(
+                      backgroundColor: ScratchPalette.warnBg,
+                      leading: const Icon(
+                        Icons.warning_amber_rounded,
                         color: ScratchPalette.warnInk,
                       ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: _vm.dismissStorageWarning,
-                        child: const Text('Dismiss'),
-                      ),
-                    ],
-                  ),
-                Expanded(
-                  child: switch (_vm.screen) {
-                    AppScreen.loading => const Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 14),
-                            Text(
-                              'Starting Lean 4 kernel...',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: ScratchPalette.inkMuted,
-                              ),
-                            ),
-                          ],
+                      content: Text(
+                        warning,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: ScratchPalette.warnInk,
                         ),
                       ),
-                    AppScreen.setup => SetupScreen(vm: _vm),
-                    AppScreen.hub => GameHubView(vm: _vm),
-                    AppScreen.map => WorldMapView(vm: _vm),
-                    AppScreen.level => LevelStudioView(vm: _vm),
+                      actions: [
+                        TextButton(
+                          onPressed: _vm.dismissStorageWarning,
+                          child: const Text('Dismiss'),
+                        ),
+                      ],
+                    );
                   },
+                ),
+                Expanded(
+                  child: ValueListenableBuilder<AppScreen>(
+                    valueListenable: _vm.screenListenable,
+                    builder: (context, screen, _) => switch (screen) {
+                      AppScreen.loading => const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 14),
+                              Text(
+                                'Starting Lean 4 kernel...',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: ScratchPalette.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      AppScreen.setup => ListenableBuilder(
+                          listenable: _vm,
+                          builder: (_, __) => SetupScreen(vm: _vm),
+                        ),
+                      AppScreen.hub => ListenableBuilder(
+                          listenable: _vm,
+                          builder: (_, __) => GameHubView(vm: _vm),
+                        ),
+                      AppScreen.map => ListenableBuilder(
+                          listenable: _vm,
+                          builder: (_, __) => WorldMapView(vm: _vm),
+                        ),
+                      AppScreen.level => ListenableBuilder(
+                          listenable: _vm,
+                          builder: (_, __) => LevelStudioView(vm: _vm),
+                        ),
+                    },
+                  ),
                 ),
               ],
             ),

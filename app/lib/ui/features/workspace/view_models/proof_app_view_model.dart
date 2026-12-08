@@ -8,11 +8,18 @@ import '../../../../data/services/local_lean_backend.dart';
 import '../../../../domain/models/backend_config.dart';
 import '../../../../domain/models/game_models.dart';
 import '../../../../domain/models/step_node.dart';
+import '../../../../domain/services/branch_arity_sync.dart';
 import '../../../../domain/services/bug_report_formatter.dart';
 import '../../../../domain/services/campaign_progress.dart';
 import '../../../../domain/services/proof_history.dart';
 
 enum AppScreen { loading, setup, hub, map, level }
+
+typedef AppChromeState = ({
+  bool healthOk,
+  String badgeLabel,
+  bool hasPacks,
+});
 
 class ProofAppViewModel extends ChangeNotifier {
   ProofAppViewModel({
@@ -26,9 +33,26 @@ class ProofAppViewModel extends ChangeNotifier {
   final ProofHistory _history = ProofHistory(maxEntries: 50);
 
   bool _disposed = false;
+  bool _notifiersDisposed = false;
   int _connectNonce = 0;
   int _evalNonce = 0;
   Timer? _remoteDebounceTimer;
+
+  final ValueNotifier<AppScreen> _screenNotifier =
+      ValueNotifier<AppScreen>(AppScreen.loading);
+  final ValueNotifier<String?> _storageWarningNotifier =
+      ValueNotifier<String?>(null);
+  final ValueNotifier<AppChromeState> _chromeNotifier =
+      ValueNotifier<AppChromeState>(
+    (healthOk: false, badgeLabel: 'Setup Lean 4', hasPacks: false),
+  );
+
+  /// Fine-grained listenables allowing top-level AppBar, banner, and screen
+  /// switcher widgets to skip rebuilds during frequent workspace block edits.
+  ValueListenable<AppScreen> get screenListenable => _screenNotifier;
+  ValueListenable<String?> get storageWarningListenable =>
+      _storageWarningNotifier;
+  ValueListenable<AppChromeState> get chromeListenable => _chromeNotifier;
 
   AppScreen _screen = AppScreen.loading;
   AppScreen get screen => _screen;
@@ -208,7 +232,15 @@ class ProofAppViewModel extends ChangeNotifier {
   }
 
   void _safeNotify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _screenNotifier.value = _screen;
+    _storageWarningNotifier.value = _storageCorruptionWarning;
+    _chromeNotifier.value = (
+      healthOk: _health.ok,
+      badgeLabel: connectionBadgeLabel,
+      hasPacks: _packsResponse != null,
+    );
+    notifyListeners();
   }
 
   Future<void> initialize() async {
@@ -820,8 +852,8 @@ class ProofAppViewModel extends ChangeNotifier {
       _evalState = res;
       _isEvaluating = false;
 
-      _syncBranchArities(res);
-      // Persist AFTER _syncBranchArities so normalized branch arities are stored cleanly
+      _steps = BranchAritySync.sync(_steps, res);
+      // Persist AFTER syncing branch arities so normalized arities are stored cleanly
       await _repo.saveProof(lv.storageKey, _steps);
       if (_disposed || nonce != _evalNonce) return;
 
@@ -873,55 +905,6 @@ class ProofAppViewModel extends ChangeNotifier {
     }
   }
 
-  void _syncBranchArities(EvalResponse res) {
-    List<StepNode> walk(List<StepNode> nodes, String branchKey) {
-      return [
-        for (var i = 0; i < nodes.length; i++)
-          _syncNodeArity(
-            nodes[i],
-            TreeOps.joinStepKey(branchKey, i),
-            res,
-            walk,
-          ),
-      ];
-    }
-
-    _steps = walk(_steps, '');
-  }
-
-  StepNode _syncNodeArity(
-    StepNode node,
-    String stepKey,
-    EvalResponse res,
-    List<StepNode> Function(List<StepNode>, String) walk,
-  ) {
-    final snap = res.stepSnapshots[stepKey];
-    if (snap != null) {
-      if (snap.childBranchKeys.isEmpty && node.kind == 'cases') {
-        return node.branches.isEmpty ? node : node.copyWith(branches: const []);
-      }
-      if (snap.childBranchKeys.isNotEmpty) {
-        final targetLen = snap.childBranchKeys.length;
-        final padded = List<List<StepNode>>.generate(
-          targetLen,
-          (b) => b < node.branches.length
-              ? walk(node.branches[b], TreeOps.joinBranchKey(stepKey, b))
-              : const [],
-        );
-        return node.copyWith(branches: padded);
-      }
-    }
-    if (node.branches.isNotEmpty) {
-      return node.copyWith(
-        branches: [
-          for (var b = 0; b < node.branches.length; b++)
-            walk(node.branches[b], TreeOps.joinBranchKey(stepKey, b)),
-        ],
-      );
-    }
-    return node;
-  }
-
   List<({String branchKey, String label})> get focusBreadcrumb {
     final eval = _evalState;
     if (_focusedBranchKey.isEmpty || eval == null) {
@@ -956,11 +939,20 @@ class ProofAppViewModel extends ChangeNotifier {
         evalError: _evalError,
       );
 
+  void _disposeScopedNotifiers() {
+    if (_notifiersDisposed) return;
+    _notifiersDisposed = true;
+    _screenNotifier.dispose();
+    _storageWarningNotifier.dispose();
+    _chromeNotifier.dispose();
+  }
+
   /// Clean async shutdown awaiting storage writes and local Lean process termination.
   Future<void> disposeAsync() async {
     _disposed = true;
     _remoteDebounceTimer?.cancel();
     _remoteDebounceTimer = null;
+    _disposeScopedNotifiers();
     await _repo.dispose();
   }
 
@@ -969,6 +961,7 @@ class ProofAppViewModel extends ChangeNotifier {
     _disposed = true;
     _remoteDebounceTimer?.cancel();
     _remoteDebounceTimer = null;
+    _disposeScopedNotifiers();
     unawaited(_repo.dispose());
     super.dispose();
   }

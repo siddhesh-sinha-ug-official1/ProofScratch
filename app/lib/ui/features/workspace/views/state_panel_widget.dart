@@ -2,73 +2,12 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/step_node.dart';
-import '../../../core/goal_diff.dart';
 import '../../../core/theme.dart';
 import '../view_models/proof_app_view_model.dart';
-import 'shared_widgets.dart';
+import 'state_cards.dart';
+import 'state_goal_helpers.dart';
 
-/// Strips balanced outermost parentheses `( ... )` when they enclose the entire
-/// expression (e.g. `(P ∧ Q)` -> `P ∧ Q`, while `(A ∧ B) → C` stays unchanged).
-String _stripOuterParens(String raw) {
-  var s = raw.trim();
-  while (s.length >= 2 && s.startsWith('(') && s.endsWith(')')) {
-    var depth = 0;
-    var wrapsAll = true;
-    for (var i = 0; i < s.length; i++) {
-      final ch = s[i];
-      if (ch == '(' || ch == '[' || ch == '{') {
-        depth++;
-      } else if (ch == ')' || ch == ']' || ch == '}') {
-        depth--;
-      }
-      if (depth == 0 && i < s.length - 1) {
-        wrapsAll = false;
-        break;
-      }
-    }
-    if (!wrapsAll) break;
-    s = s.substring(1, s.length - 1).trim();
-  }
-  return s;
-}
-
-/// Checks whether [token] appears at bracket depth 0 inside [expr].
-bool _hasTopLevelToken(String expr, String token) {
-  var depth = 0;
-  for (var i = 0; i <= expr.length - token.length; i++) {
-    final ch = expr[i];
-    if (ch == '(' || ch == '[' || ch == '{') {
-      depth++;
-    } else if (ch == ')' || ch == ']' || ch == '}') {
-      if (depth > 0) depth--;
-    } else if (depth == 0 && expr.startsWith(token, i)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/// Pure balanced-parenthesis check for whether the `intro (auto)` quick chip
-/// applies to [goal] (`→`, `∀`, `⊆`, leading `¬`, or top-level `≠`).
-bool canQuickIntroForGoal(String goal) {
-  final s = _stripOuterParens(goal);
-  if (s.isEmpty) return false;
-  if (s.startsWith('∀') || s.startsWith('¬')) return true;
-  return _hasTopLevelToken(s, '→') ||
-      _hasTopLevelToken(s, '⊆') ||
-      _hasTopLevelToken(s, '≠');
-}
-
-/// Pure balanced-parenthesis check for whether the `constructor` quick chip
-/// applies to [goal] (top-level `∧` or `↔` ONLY when the goal does not start
-/// with `∀` and has no top-level `→`).
-bool canQuickConstructorForGoal(String goal) {
-  final s = _stripOuterParens(goal);
-  if (s.isEmpty) return false;
-  if (s.startsWith('∀') || _hasTopLevelToken(s, '→')) return false;
-  return _hasTopLevelToken(s, '∧') || _hasTopLevelToken(s, '↔');
-}
+export 'state_goal_helpers.dart';
 
 class StatePanelWidget extends StatefulWidget {
   const StatePanelWidget({super.key, required this.vm});
@@ -139,6 +78,14 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
     final otherErr = ownErr == null ? eval?.firstError : null;
     final displayErr = ownErr ?? otherErr;
     final isCrossBranchErr = ownErr == null && otherErr != null;
+    final isLevelSolved = eval != null && eval.solved && eval.kernelVerified;
+    final collapseEmptySolvedState = isLevelSolved &&
+        inspected == null &&
+        vm.evalError == null &&
+        displayErr == null &&
+        snap.goals.isEmpty &&
+        snap.objects.isEmpty &&
+        snap.assumptions.isEmpty;
 
     final canQuickIntro = currentGoal != null &&
         tactics.contains('intro') &&
@@ -167,7 +114,6 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
             child: ListView(
               padding: const EdgeInsets.all(14),
               children: [
-                // Plain-English Level Mission Subtitle
                 if (lv.subtitle.isNotEmpty) ...[
                   Text(
                     lv.subtitle,
@@ -180,8 +126,6 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 10),
                 ],
-
-                // 0ms Step-Cursor Time-Travel Banner
                 if (inspected != null) ...[
                   Container(
                     padding:
@@ -225,9 +169,7 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 10),
                 ],
-
-                // Kernel-Verified Solved Celebration Card
-                if (eval != null && eval.solved && eval.kernelVerified) ...[
+                if (isLevelSolved) ...[
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
@@ -292,8 +234,6 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 12),
                 ],
-
-                // Mastery Nudge Card (Tutorial L4 reverse / L6 arg)
                 if (eval?.masteryNudge != null &&
                     eval!.masteryNudge!.trim().isNotEmpty) ...[
                   Container(
@@ -330,8 +270,6 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 12),
                 ],
-
-                // Level Unlock Banner
                 if (lv.unlockBanner.isNotEmpty) ...[
                   Container(
                     padding:
@@ -370,527 +308,132 @@ class _StatePanelWidgetState extends State<StatePanelWidget> {
                   ),
                   const SizedBox(height: 12),
                 ],
-
-                // Active Goal Card (with live LCS Diff + ALL remaining goals + contextual chips)
-                _StateCard(
-                  title: inspected != null
-                      ? 'GOAL AFTER STEP #${inspected.stepIndex + 1}'
-                      : (branch != null && vm.focusedBranchKey.isNotEmpty
-                          ? 'CURRENT GOAL · ${branch.label.toUpperCase()}'
-                          : 'CURRENT GOAL'),
-                  accent: ScratchPalette.motionFill,
-                  badge: snap.goals.length > 1
-                      ? '${snap.goals.length} goals'
-                      : (eval?.leanSolved == true ? '0 goals ✓' : null),
-                  child: currentGoal != null
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SelectableText.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: '⊢ ',
-                                    style: mathMonoStyle.copyWith(
-                                      fontSize: 16,
-                                      color: ScratchPalette.motionFill,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                  ...buildGoalDiffSpans(
-                                    current: currentGoal,
-                                    previous: inspected == null
-                                        ? branch?.prevGoal
-                                        : null,
-                                    baseStyle: mathMonoStyle.copyWith(
-                                      fontSize: 15.5,
-                                      color: ScratchPalette.inkDark,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                if (collapseEmptySolvedState)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFAFBFD),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: ScratchPalette.borderLight),
+                    ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.history_rounded,
+                          size: 17,
+                          color: ScratchPalette.inkMuted,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'All goals closed. Click any block on the canvas to time-travel and inspect intermediate Lean states.',
+                            style: TextStyle(
+                              fontSize: 12.4,
+                              color: ScratchPalette.inkMuted,
+                              height: 1.4,
                             ),
-                            if (extraGoals.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              const Divider(height: 1),
-                              const SizedBox(height: 6),
-                              for (var i = 0; i < extraGoals.length; i++)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: SelectableText(
-                                    'Goal ${i + 2}: ⊢ ${extraGoals[i]}',
-                                    style: mathMonoStyle.copyWith(
-                                      fontSize: 12.5,
-                                      color: ScratchPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  GoalStateCard(
+                    vm: vm,
+                    title: inspected != null
+                        ? 'GOAL AFTER STEP #${inspected.stepIndex + 1}'
+                        : (branch != null && vm.focusedBranchKey.isNotEmpty
+                            ? 'CURRENT GOAL · ${branch.label.toUpperCase()}'
+                            : 'CURRENT GOAL'),
+                    badge: snap.goals.length > 1
+                        ? '${snap.goals.length} goals'
+                        : (eval?.leanSolved == true ? '0 goals ✓' : null),
+                    currentGoal: currentGoal,
+                    previousGoal: inspected == null ? branch?.prevGoal : null,
+                    extraGoals: extraGoals,
+                    canQuickIntro: canQuickIntro,
+                    canQuickConstructor: canQuickConstructor,
+                  ),
+                  if (vm.evalError != null) ...[
+                    const SizedBox(height: 10),
+                    StateErrorBanner(
+                      title: vm.evalError!,
+                      detail: '',
+                      onRetry: vm.isEvaluating
+                          ? null
+                          : () => unawaited(vm.retryLastEvaluation()),
+                    ),
+                  ] else if (displayErr != null) ...[
+                    const SizedBox(height: 10),
+                    StateErrorBanner(
+                      title: isCrossBranchErr
+                          ? 'Error in another branch (${eval?.branches[displayErr.branchKey]?.label ?? displayErr.branchKey}): ${displayErr.friendly}'
+                          : displayErr.friendly,
+                      detail: displayErr.leanMessage,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  ObjectsStateCard(objects: snap.objects),
+                  const SizedBox(height: 12),
+                  AssumptionsStateCard(
+                    vm: vm,
+                    level: lv,
+                    assumptions: snap.assumptions,
+                    tactics: tactics,
+                    sharedTarget: sharedTarget,
+                    sharedOcc: sharedOcc,
+                  ),
+                  const SizedBox(height: 12),
+                  if (lv.hint.isNotEmpty)
+                    Card(
+                      color: ScratchPalette.warnBg,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => setState(() => _showHint = !_showHint),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.lightbulb_outline_rounded,
+                                    size: 18,
+                                    color: ScratchPalette.warnInk,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _showHint ? 'Hide Hint' : 'Need a Hint?',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                      color: ScratchPalette.warnInk,
                                     ),
                                   ),
-                                ),
-                            ],
-                            if (canQuickIntro || canQuickConstructor) ...[
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  if (canQuickIntro)
-                                    ScratchChipButton(
-                                      label: 'intro (auto)',
-                                      color: ScratchPalette.logicFill,
-                                      onTap: () => unawaited(
-                                        vm.appendBlock(
-                                          StepNode(
-                                            uid: TreeOps.nextUid(),
-                                            kind: 'intro',
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (canQuickConstructor)
-                                    ScratchChipButton(
-                                      label: 'constructor',
-                                      color: ScratchPalette.orangeFill,
-                                      onTap: () => unawaited(
-                                        vm.appendBlock(
-                                          StepNode(
-                                            uid: TreeOps.nextUid(),
-                                            kind: 'constructor',
-                                            branches: const [
-                                              <StepNode>[],
-                                              <StepNode>[],
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
                                 ],
                               ),
-                            ],
-                          ],
-                        )
-                      : const Text(
-                          'All goals in this branch are proved! ✓',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: ScratchPalette.successInk,
-                          ),
-                        ),
-                ),
-
-                // Network or Lean Error Card (with Retry action on transport/engine errors)
-                if (vm.evalError != null) ...[
-                  const SizedBox(height: 10),
-                  _ErrorBanner(
-                    title: vm.evalError!,
-                    detail: '',
-                    onRetry: vm.isEvaluating
-                        ? null
-                        : () => unawaited(vm.retryLastEvaluation()),
-                  ),
-                ] else if (displayErr != null) ...[
-                  const SizedBox(height: 10),
-                  _ErrorBanner(
-                    title: isCrossBranchErr
-                        ? 'Error in another branch (${eval?.branches[displayErr.branchKey]?.label ?? displayErr.branchKey}): ${displayErr.friendly}'
-                        : displayErr.friendly,
-                    detail: displayErr.leanMessage,
-                  ),
-                ],
-
-                const SizedBox(height: 12),
-
-                // Objects Card
-                _StateCard(
-                  title: 'OBJECTS',
-                  accent: ScratchPalette.cyanFill,
-                  child: snap.objects.isEmpty
-                      ? const Text(
-                          'None in scope',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: ScratchPalette.inkMuted,
-                          ),
-                        )
-                      : Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final obj in snap.objects)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF0F9FF),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: ScratchPalette.cyanFill
-                                        .withValues(alpha: 0.35),
-                                  ),
-                                ),
-                                child: SelectableText(
-                                  '${obj.name} : ${obj.type}',
-                                  style: mathMonoStyle.copyWith(
-                                    fontSize: 12.2,
-                                    color: ScratchPalette.inkDark,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                ),
-
-                const SizedBox(height: 12),
-
-                // Assumptions Card with accessible 1-click quick actions
-                _StateCard(
-                  title: 'ASSUMPTIONS',
-                  accent: ScratchPalette.assumptionFill,
-                  child: snap.assumptions.isEmpty
-                      ? const Text(
-                          'No assumptions yet',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: ScratchPalette.inkMuted,
-                          ),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final h in snap.assumptions)
-                              Builder(
-                                builder: (_) {
-                                  final chipTarget = sharedTarget == h.name
-                                      ? ''
-                                      : sharedTarget;
-                                  final occTag =
-                                      sharedOcc > 0 ? ' #$sharedOcc' : '';
-                                  final atTag = chipTarget.isEmpty
-                                      ? ''
-                                      : ' at $chipTarget';
-                                  return Container(
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF0FDFA),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: ScratchPalette.assumptionFill
-                                            .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        SelectableText(
-                                          '${h.name} : ${h.prop}',
-                                          style: mathMonoStyle.copyWith(
-                                            fontSize: 12.5,
-                                            color: ScratchPalette.inkDark,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 6,
-                                          children: [
-                                            if (tactics.contains('rw'))
-                                              ScratchChipButton(
-                                                label:
-                                                    'rw [${h.name}]$occTag$atTag',
-                                                color: ScratchPalette
-                                                    .assumptionFill,
-                                                onTap: () => unawaited(
-                                                  vm.appendBlock(
-                                                    StepNode(
-                                                      uid: TreeOps.nextUid(),
-                                                      kind: 'rw',
-                                                      rule: h.name,
-                                                      target: chipTarget,
-                                                      occ: sharedOcc,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (tactics.contains('rw') &&
-                                                lv.allowReverse)
-                                              ScratchChipButton(
-                                                label:
-                                                    'rw [← ${h.name}]$occTag$atTag',
-                                                color: ScratchPalette
-                                                    .assumptionBorder,
-                                                onTap: () => unawaited(
-                                                  vm.appendBlock(
-                                                    StepNode(
-                                                      uid: TreeOps.nextUid(),
-                                                      kind: 'rw',
-                                                      rule: h.name,
-                                                      rev: true,
-                                                      target: chipTarget,
-                                                      occ: sharedOcc,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (tactics.contains('apply'))
-                                              ScratchChipButton(
-                                                label: 'apply ${h.name}',
-                                                color: ScratchPalette.logicFill,
-                                                onTap: () => unawaited(
-                                                  vm.appendBlock(
-                                                    StepNode(
-                                                      uid: TreeOps.nextUid(),
-                                                      kind: 'apply',
-                                                      expr: SafeAtom(h.name),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (tactics.contains('exact'))
-                                              ScratchChipButton(
-                                                label: 'exact ${h.name}',
-                                                color:
-                                                    ScratchPalette.finishFill,
-                                                onTap: () => unawaited(
-                                                  vm.appendBlock(
-                                                    StepNode(
-                                                      uid: TreeOps.nextUid(),
-                                                      kind: 'exact',
-                                                      expr: SafeAtom(h.name),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (tactics.contains('cases'))
-                                              ScratchChipButton(
-                                                label: 'cases ${h.name}',
-                                                color:
-                                                    ScratchPalette.purpleFill,
-                                                onTap: () => unawaited(
-                                                  vm.appendBlock(
-                                                    StepNode(
-                                                      uid: TreeOps.nextUid(),
-                                                      kind: 'cases',
-                                                      target: h.name,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                          ],
-                        ),
-                ),
-
-                const SizedBox(height: 12),
-
-                // Collapsible Hint Box (local state — zero global rebuild!)
-                if (lv.hint.isNotEmpty)
-                  Card(
-                    color: ScratchPalette.warnBg,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => setState(() => _showHint = !_showHint),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.lightbulb_outline_rounded,
-                                  size: 18,
-                                  color: ScratchPalette.warnInk,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  _showHint ? 'Hide Hint' : 'Need a Hint?',
+                              if (_showHint) ...[
+                                const SizedBox(height: 8),
+                                SelectableText(
+                                  lv.hint,
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13,
+                                    fontSize: 12.8,
                                     color: ScratchPalette.warnInk,
+                                    height: 1.45,
                                   ),
                                 ),
                               ],
-                            ),
-                            if (_showHint) ...[
-                              const SizedBox(height: 8),
-                              SelectableText(
-                                lv.hint,
-                                style: const TextStyle(
-                                  fontSize: 12.8,
-                                  color: ScratchPalette.warnInk,
-                                  height: 1.45,
-                                ),
-                              ),
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                ],
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({
-    required this.title,
-    required this.detail,
-    this.onRetry,
-  });
-
-  final String title;
-  final String detail;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: ScratchPalette.errorBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: ScratchPalette.errorBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                size: 17,
-                color: ScratchPalette.errorInk,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: SelectableText(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 12.8,
-                    fontWeight: FontWeight.w800,
-                    color: ScratchPalette.errorInk,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (detail.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            SelectableText(
-              detail,
-              style: mathMonoStyle.copyWith(
-                fontSize: 11,
-                color: ScratchPalette.errorInk.withValues(alpha: 0.85),
-              ),
-            ),
-          ],
-          if (onRetry != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: ScratchPalette.errorInk,
-                  side: const BorderSide(color: ScratchPalette.errorBorder),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded, size: 15),
-                label: const Text('Retry'),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _StateCard extends StatelessWidget {
-  const _StateCard({
-    required this.title,
-    required this.accent,
-    required this.child,
-    this.badge,
-  });
-
-  final String title;
-  final Color accent;
-  final Widget child;
-  final String? badge;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAFBFD),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: ScratchPalette.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration:
-                    BoxDecoration(color: accent, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
-                    color: ScratchPalette.inkMuted,
-                  ),
-                ),
-              ),
-              if (badge != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badge!,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: accent,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          child,
         ],
       ),
     );

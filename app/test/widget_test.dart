@@ -779,5 +779,70 @@ void main() {
         expect(vm.steps.map((s) => s.kind).toList(), ['rfl', 'symm']);
       },
     );
+
+    testWidgets(
+      'segmented Forward/Reverse toggle, solved-state collapse, and scoped AppBar rebuilds work cleanly',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final vm = _createTestVm();
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        await vm.openLevel(packId: 'nng4', worldId: 'tutorial', levelId: 1);
+
+        await tester.pumpWidget(ProofScratchApp(viewModel: vm));
+        await tester.pumpAndSettle();
+
+        // Track chromeListenable & screenListenable notifications during workspace-only edits
+        var chromeNotifications = 0;
+        var screenNotifications = 0;
+        void onChrome() => chromeNotifications++;
+        void onScreen() => screenNotifications++;
+        vm.chromeListenable.addListener(onChrome);
+        vm.screenListenable.addListener(onScreen);
+        addTearDown(() {
+          vm.chromeListenable.removeListener(onChrome);
+          vm.screenListenable.removeListener(onScreen);
+        });
+
+        // SegmentedButton toggles rewrite direction without rebuilding AppBar/Scaffold chrome
+        final paletteScroll = find.descendant(
+          of: find.byType(BlockPaletteWidget),
+          matching: find.byType(Scrollable),
+        );
+        await _scrollAndTap(tester, find.text('← Reverse'), paletteScroll);
+        expect(vm.rewriteReverse, isTrue);
+        expect(find.byType(SegmentedButton<bool>), findsOneWidget);
+        expect(chromeNotifications, 0);
+        expect(screenNotifications, 0);
+
+        // Solve level: empty Objects / Assumptions / Goal cards collapse into a clean Time-Travel tip
+        await _scrollAndTap(
+          tester,
+          find.text('rfl'),
+          paletteScroll,
+          delta: -200,
+        );
+        expect(find.text('Level Proved!'), findsOneWidget);
+        expect(find.text('None in scope'), findsNothing);
+        expect(find.text('No assumptions yet'), findsNothing);
+        expect(
+          find.textContaining('Click any block on the canvas to time-travel'),
+          findsOneWidget,
+        );
+        expect(chromeNotifications, 0);
+        expect(screenNotifications, 0);
+
+        // Verify zero overflow on narrow tablet (800px) with SegmentedButton in 290px palette
+        tester.view.physicalSize = const Size(800, 900);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

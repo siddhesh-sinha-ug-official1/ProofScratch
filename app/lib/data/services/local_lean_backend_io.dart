@@ -144,6 +144,18 @@ String _discoverLeanProjectDir(String? override) {
 String _cacheTmpDirForProject(String leanProjectDir) =>
     p.join(p.dirname(leanProjectDir.trim()), '.cache', 'tmp');
 
+/// Returns the bundled Lean 4 runtime sysroot (`<leanProjectDir>/sysroot`) when
+/// packaged inside a standalone desktop release archive, or `''` otherwise.
+String _discoverBundledSysrootDir(String leanProjectDir) {
+  final dir = leanProjectDir.trim();
+  if (dir.isEmpty) return '';
+  final sysroot = p.join(dir, 'sysroot');
+  if (Directory(p.join(sysroot, 'lib', 'lean')).existsSync()) {
+    return p.canonicalize(sysroot);
+  }
+  return '';
+}
+
 Map<String, String> _buildLeanProcessEnv(
   LeanSetupConfig config, {
   required bool includeLeanPath,
@@ -152,25 +164,32 @@ Map<String, String> _buildLeanProcessEnv(
   final env = Map<String, String>.from(Platform.environment);
   final sep = Platform.isWindows ? ';' : ':';
 
+  final projectDir = config.leanProjectDir.trim();
+  final bundledSysroot =
+      includeLeanPath ? _discoverBundledSysrootDir(projectDir) : '';
   final elanHome = config.elanHome.trim();
   final rawTc = normalizeToolchainDirName(config.toolchainName);
   final tcFolder = _isSafeToolchainFolderName(rawTc)
       ? rawTc
-      : _readProjectToolchainDirName(config.leanProjectDir);
-  final tcDir = elanHome.isNotEmpty && _isSafeToolchainFolderName(tcFolder)
-      ? p.join(elanHome, 'toolchains', tcFolder)
-      : (env['LEAN_SYSROOT'] ?? '');
+      : _readProjectToolchainDirName(projectDir);
+  final tcDir = bundledSysroot.isNotEmpty
+      ? bundledSysroot
+      : (elanHome.isNotEmpty && _isSafeToolchainFolderName(tcFolder)
+          ? p.join(elanHome, 'toolchains', tcFolder)
+          : (env['LEAN_SYSROOT'] ?? ''));
   final tcBin = tcDir.isNotEmpty ? p.join(tcDir, 'bin') : '';
   final tcLibLean = tcDir.isNotEmpty ? p.join(tcDir, 'lib', 'lean') : '';
   final tcLibBase = tcDir.isNotEmpty ? p.join(tcDir, 'lib') : '';
   final elanBin = elanHome.isNotEmpty ? p.join(elanHome, 'bin') : '';
-  final projectLib = config.leanProjectDir.trim().isNotEmpty
-      ? p.join(config.leanProjectDir.trim(), '.lake', 'build', 'lib', 'lean')
+  final projectLib = projectDir.isNotEmpty
+      ? p.join(projectDir, '.lake', 'build', 'lib', 'lean')
       : '';
 
   final existingPath = env['PATH'] ?? env['Path'] ?? '';
   final newPath = [
     if (tcBin.isNotEmpty) tcBin,
+    if (Platform.isWindows && tcLibLean.isNotEmpty) tcLibLean,
+    if (Platform.isWindows && tcLibBase.isNotEmpty) tcLibBase,
     if (elanBin.isNotEmpty) elanBin,
     if (existingPath.isNotEmpty) existingPath,
   ].join(sep);
@@ -216,6 +235,18 @@ Map<String, String> _buildLeanProcessEnv(
   return env;
 }
 
+@visibleForTesting
+Map<String, String> buildLeanProcessEnvForTesting(
+  LeanSetupConfig config, {
+  bool includeLeanPath = true,
+  String? preparedTmpDir,
+}) =>
+    _buildLeanProcessEnv(
+      config,
+      includeLeanPath: includeLeanPath,
+      preparedTmpDir: preparedTmpDir,
+    );
+
 Future<String?> _prepareCacheTmpDir(String leanProjectDir) async {
   if (leanProjectDir.trim().isEmpty) return null;
   final dir = Directory(_cacheTmpDirForProject(leanProjectDir));
@@ -250,9 +281,13 @@ Future<DetectedLeanEnv> detectLocalLeanEnvImpl({
   final toolchains = _discoverToolchains(primaryElan, preferredTc);
   final engineBuilt = projectDir.isNotEmpty &&
       File(_engineExecutablePath(projectDir)).existsSync();
+  final hasBundledSysroot = _discoverBundledSysrootDir(projectDir).isNotEmpty;
 
   final String summary;
-  if (primaryElan.isEmpty) {
+  if (hasBundledSysroot && engineBuilt) {
+    summary =
+        'Ready! Standalone bundled Lean 4 engine is ready (zero elan install required).';
+  } else if (primaryElan.isEmpty) {
     summary =
         'No local elan/Lean 4 installation found yet. Point to your ELAN_HOME folder or switch to Remote / LAN Server.';
   } else if (projectDir.isEmpty) {
@@ -272,6 +307,7 @@ Future<DetectedLeanEnv> detectLocalLeanEnvImpl({
     detectedProjectDir: projectDir,
     engineBuilt: engineBuilt,
     summary: summary,
+    hasBundledSysroot: hasBundledSysroot,
   );
 }
 

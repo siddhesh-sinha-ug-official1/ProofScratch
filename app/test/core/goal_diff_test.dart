@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:proofscratch_app/ui/core/goal_diff.dart';
 import 'package:proofscratch_app/ui/features/workspace/views/state_panel_widget.dart';
 
@@ -33,6 +34,9 @@ void main() {
         current: 'a = a',
       );
       expect(spans.length, 3);
+      expect(spans[0], isA<TextSpan>());
+      expect(spans[1], isA<WidgetSpan>());
+      expect(spans[2], isA<TextSpan>());
     });
 
     test('tokenizes Unicode math symbols (Aᶜ, ℝ, ℕ, subscripts) cleanly', () {

@@ -123,8 +123,11 @@ class ProofRepository {
         }
       }
     } else {
+      final hasLocalRuntime =
+          (detected.hasBundledSysroot && detected.engineBuilt) ||
+              detected.detectedElanHomes.isNotEmpty;
       final useLocal = detected.supportsLocal &&
-          detected.detectedElanHomes.isNotEmpty &&
+          hasLocalRuntime &&
           detected.detectedProjectDir.isNotEmpty;
       cfg = LeanSetupConfig(
         mode: useLocal ? BackendMode.local : BackendMode.remote,

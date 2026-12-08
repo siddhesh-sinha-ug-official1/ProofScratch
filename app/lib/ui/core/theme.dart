@@ -198,6 +198,7 @@ ThemeData buildProofScratchTheme() {
   return ThemeData(
     useMaterial3: true,
     fontFamily: 'DejaVuSans',
+    fontFamilyFallback: const ['DejaVuSansMono'],
     colorScheme: scheme,
     scaffoldBackgroundColor: ScratchPalette.canvasBg,
     appBarTheme: const AppBarTheme(

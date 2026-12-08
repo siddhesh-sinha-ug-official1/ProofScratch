@@ -86,6 +86,7 @@ class DetectedLeanEnv {
     required this.detectedProjectDir,
     required this.engineBuilt,
     required this.summary,
+    this.hasBundledSysroot = false,
   });
 
   final bool supportsLocal;
@@ -94,6 +95,7 @@ class DetectedLeanEnv {
   final String detectedProjectDir;
   final bool engineBuilt;
   final String summary;
+  final bool hasBundledSysroot;
 }
 
 class BackendHealth {
