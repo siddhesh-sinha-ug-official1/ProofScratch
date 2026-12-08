@@ -84,7 +84,7 @@ export function isFlyBridgeOr6pnPeer(ip) {
 }
 
 export class RateLimiter {
-  constructor({ host = '127.0.0.1', trustProxy = '' } = {}) {
+  constructor({ host = '127.0.0.1', trustProxy = '', poolSize = 1 } = {}) {
     this.host = host;
     this.trustProxy = trustProxy;
     this.ipBuckets = new Map();
@@ -92,7 +92,9 @@ export class RateLimiter {
     this.maxRateEntries = 10000;
     this.rateRefillPublic = 3.0;
     this.rateBurstPublic = 60;
-    this.maxConcurrentPublic = 8;
+    // Scale public per-IP concurrency with pool size (2 on POOL_SIZE=1, up to 8)
+    // so a single client cannot monopolize the worker queue.
+    this.maxConcurrentPublic = Math.min(8, Math.max(2, Number(poolSize || 1) * 2));
     this.rateRefillLan = 6.0;
     this.rateBurstLan = 120;
     this.maxConcurrentLan = 16;
@@ -167,6 +169,29 @@ export class RateLimiter {
     if (bucket.tokens < cost) return false;
     bucket.tokens -= cost;
     return true;
+  }
+
+  /**
+   * Deduct extra rate-limit tokens after expensive worker-recycling faults
+   * (e.g., 504 LEAN_TIMEOUT or 502 stdout overflow) so abusive clients hit 429 quickly.
+   */
+  penalize(ip, cost = 15, { exempt = false } = {}) {
+    if (exempt || cost <= 0) return;
+    const key = bucketKeyForIp(ip);
+    const isLan = this.isLanDirectClient(ip);
+    const burst = isLan ? this.rateBurstLan : this.rateBurstPublic;
+    const refill = isLan ? this.rateRefillLan : this.rateRefillPublic;
+    const now = Date.now();
+    let bucket = this.ipBuckets.get(key);
+    if (!bucket) {
+      bucket = { tokens: burst, last: now };
+      this.ipBuckets.set(key, bucket);
+    } else {
+      const elapsedSec = Math.max(0, (now - bucket.last) / 1000);
+      bucket.tokens = Math.min(burst, bucket.tokens + elapsedSec * refill);
+      bucket.last = now;
+    }
+    bucket.tokens = Math.max(-cost, bucket.tokens - cost);
   }
 
   tryAcquireConcurrency(ip, { exempt = false } = {}) {

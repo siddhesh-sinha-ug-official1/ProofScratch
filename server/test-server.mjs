@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
-import { createProofScratchServer } from './index.mjs';
+import { createProofScratchServer, validateStepsPayload } from './index.mjs';
 import { LeanWorker } from './leanWorker.mjs';
 import { bucketKeyForIp } from './rateLimit.mjs';
 import { WorkerPool } from './workerPool.mjs';
@@ -702,6 +702,108 @@ test('Security Hardening: IPv6 /64 rate-limit bucketing, client-abort concurrenc
     assert.equal(okAuth.status, 200);
   } finally {
     await appToken.close();
+    pool.shutdown();
+  }
+});
+
+test('Pool-scaled public concurrency, 504 timeout token penalty & depth-6 AST parity', async () => {
+  // 1. Depth-6 C-block with empty branches matches Lean stepTreeDepth (depth=6), depth-7 step rejected
+  let nested = [{ kind: 'induction', target: 'n', branches: [[], []] }];
+  for (let i = 0; i < 5; i++) {
+    nested = [{ kind: 'induction', target: 'n', branches: [nested] }];
+  }
+  assert.equal(validateStepsPayload(nested), null);
+  let depth7 = [{ kind: 'rfl' }];
+  for (let i = 0; i < 6; i++) {
+    depth7 = [{ kind: 'induction', target: 'n', branches: [depth7] }];
+  }
+  assert.match(String(validateStepsPayload(depth7)), /max depth/i);
+
+  // 2. POOL_SIZE=1 caps a single public IP to maxConcurrentPublic=2 (3rd concurrent gets 429)
+  let releaseGate;
+  const gate = new Promise((r) => {
+    releaseGate = r;
+  });
+  const pool = new WorkerPool({
+    size: 1,
+    workerFactory: (idx) =>
+      makeMockWorker(idx, {
+        delayMs: 1,
+        handler: async (payload) => {
+          if (payload.cmd === 'packs') {
+            return { ok: true, leanVersion: '4.33.1', packs: [{ id: 'nng4', worlds: [] }] };
+          }
+          if (payload.worldId === 'hold') {
+            await gate;
+            return { ok: true, solved: true, kernelVerified: true, sorryCount: 0, errors: [], goals: [] };
+          }
+          if (payload.worldId === 'timeout') {
+            const err = new Error('Lean evaluation timed out');
+            err.code = 'LEAN_TIMEOUT';
+            err.statusCode = 504;
+            throw err;
+          }
+          return { ok: true, solved: true, kernelVerified: true, sorryCount: 0, errors: [], goals: [] };
+        },
+      }),
+  });
+  await pool.start();
+
+  const app = createProofScratchServer({
+    host: '127.0.0.1',
+    port: 0,
+    pool,
+    trustProxy: 'fly',
+    quiet: true,
+  });
+  const { port } = await app.start({ waitForWarm: true });
+  try {
+    const ip = '203.0.113.50';
+    const p1 = rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json', 'Fly-Client-IP': ip },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'hold', levelId: 1, steps: [] }),
+    });
+    const p2 = rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json', 'Fly-Client-IP': ip },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'hold', levelId: 1, steps: [] }),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const third = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json', 'Fly-Client-IP': ip },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: [] }),
+    });
+    assert.equal(third.status, 429, '3rd concurrent public request on POOL_SIZE=1 must hit 429');
+    releaseGate();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+
+    // 3. Repeated 504 timeouts incur a 15-token penalty each, exhausting 60-token burst in 4 calls
+    const abuserIp = '203.0.113.99';
+    for (let i = 0; i < 4; i++) {
+      const tRes = await rawRequest(port, {
+        method: 'POST',
+        path: '/api/eval',
+        headers: { 'Content-Type': 'application/json', 'Fly-Client-IP': abuserIp },
+        body: JSON.stringify({ packId: 'nng4', worldId: 'timeout', levelId: 1, steps: [] }),
+      });
+      assert.equal(tRes.status, 504);
+    }
+    const penalized = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/eval',
+      headers: { 'Content-Type': 'application/json', 'Fly-Client-IP': abuserIp },
+      body: JSON.stringify({ packId: 'nng4', worldId: 'tutorial', levelId: 1, steps: [] }),
+    });
+    assert.equal(penalized.status, 429, '4 consecutive 504 timeouts must exhaust burst via 15-token penalty');
+  } finally {
+    await app.close();
     pool.shutdown();
   }
 });

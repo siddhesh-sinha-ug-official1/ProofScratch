@@ -69,7 +69,9 @@ export function validateSafeTerm(term, depth = 0, counter = { nodes: 0 }) {
 
 export function validateStepsPayload(steps, depth = 1, counter = { nodes: 0 }) {
   if (!Array.isArray(steps)) return 'Steps must be an array.';
-  if (depth > MAX_AST_DEPTH) return `Proof stack exceeds max depth (${MAX_AST_DEPTH}).`;
+  if (steps.length > 0 && depth > MAX_AST_DEPTH) {
+    return `Proof stack exceeds max depth (${MAX_AST_DEPTH}).`;
+  }
   for (const s of steps) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return 'Each step must be an object.';
     counter.nodes += 1;
@@ -118,9 +120,6 @@ export function validateStepsPayload(steps, depth = 1, counter = { nodes: 0 }) {
     if (s.branches !== undefined && s.branches !== null) {
       if (!Array.isArray(s.branches) || s.branches.length > MAX_BRANCHES_PER_STEP) {
         return `Too many branches on step (max ${MAX_BRANCHES_PER_STEP}).`;
-      }
-      if (s.branches.length > 0 && depth + 1 > MAX_AST_DEPTH) {
-        return `Proof stack exceeds max depth (${MAX_AST_DEPTH}).`;
       }
       for (const br of s.branches) {
         const err = validateStepsPayload(br, depth + 1, counter);

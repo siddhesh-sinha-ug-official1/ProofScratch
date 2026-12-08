@@ -128,7 +128,7 @@ export function createProofScratchServer(options = {}) {
     });
 
   const startedAt = Date.now();
-  const rateLimiter = new RateLimiter({ host, trustProxy });
+  const rateLimiter = new RateLimiter({ host, trustProxy, poolSize: pool.size });
   const metrics = new ServerMetrics({ startedAt, logRequests });
   let cachedPacks = null;
   let cachedPacksWire = null;
@@ -308,7 +308,11 @@ export function createProofScratchServer(options = {}) {
       if (err?.code === 'LEAN_TIMEOUT') {
         err.statusCode = 504;
         err.expose = true;
+        rateLimiter.penalize(ip, 15, { exempt: directLoopback });
         metrics.recordEval({ durationMs, timedOut: true, failed: true });
+      } else if (err?.statusCode === 502) {
+        rateLimiter.penalize(ip, 15, { exempt: directLoopback });
+        metrics.recordEval({ durationMs, failed: true });
       } else if (err?.statusCode === 503) {
         err.expose = true;
         metrics.recordEval({ durationMs, failed: true });
@@ -414,7 +418,7 @@ export function createProofScratchServer(options = {}) {
         const clientIp = rateLimiter.getClientIp(req);
         const exemptLoopback = rateLimiter.isDirectLoopbackPeer(req);
         if (!rateLimiter.consumeToken(clientIp, 1, { exempt: exemptLoopback })) {
-          metrics.recordRateLimited();
+          metrics.recordRateLimit();
           sendJson(res, 429, { ok: false, error: 'Too many requests. Please slow down.' }, { 'Retry-After': '1' });
           return;
         }
