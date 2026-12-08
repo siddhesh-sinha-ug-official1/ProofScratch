@@ -1,6 +1,10 @@
 # Enforce consistent LF line endings on cross-platform code, scripts & manifests
 *.sh text eol=lf
 Dockerfile text eol=lf
+lean-toolchain text eol=lf
+.gitignore text eol=lf
+.dockerignore text eol=lf
+.gitattributes text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.toml text eol=lf

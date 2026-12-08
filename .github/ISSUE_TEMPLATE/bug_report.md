@@ -5,10 +5,10 @@ title: "[Bug]: "
 labels: bug
 ---
 
-> **Tip:** Inside ProofScratch, click the **Bug** button in the top bar (or level toolbar), click **Copy Bug Report** (local file paths are automatically redacted), and paste it below to pre-fill these sections.
+> **Tip:** Inside ProofScratch, open the **More** (`⋮`) overflow menu, choose **Report a Bug**, click **Copy Bug Report** (local file paths are automatically redacted), and paste it below to pre-fill these sections.
 
 ## Environment
-- **Backend Mode:** <!-- `local` or `remote` (`Lean 4.33.1`) -->
+- **Backend Mode:** <!-- `local` or `remote` (plus Lean version) -->
 - **Platform:** <!-- Windows / macOS / Linux / Web / Android / iOS -->
 
 ## Level & Progress

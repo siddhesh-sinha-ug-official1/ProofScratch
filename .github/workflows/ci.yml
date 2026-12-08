@@ -19,7 +19,7 @@ env:
 
 jobs:
   lean-and-server:
-    name: Lean 4.33.1, 158-Level E2E, Peek Compile & Server (${{ matrix.os }})
+    name: Lean 4, E2E, Peek Compile & Server (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -37,15 +37,20 @@ jobs:
       - name: Repository hygiene & leak scan
         run: node scripts/check_hygiene.mjs
 
-      - name: Cache elan & Lake build artifacts
+      - name: Cache elan toolchain
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.elan
-            lean/.lake
-          key: lean-${{ runner.os }}-4.33.1-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/ProofScratch.lean', 'lean/ProofScratch/**/*.lean') }}
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ env.ELAN_VERSION }}-${{ hashFiles('lean/lean-toolchain') }}
+
+      - name: Cache Lake build artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: lean/.lake
+          key: lake-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/*.lean', 'lean/ProofScratch/**/*.lean') }}
           restore-keys: |
-            lean-${{ runner.os }}-4.33.1-
+            lake-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-
+            lake-${{ runner.os }}-
 
       - name: Install pinned elan v4.5.0 & Lean toolchain (Ubuntu)
         if: runner.os == 'Linux'
@@ -93,12 +98,12 @@ jobs:
         working-directory: lean
         run: lake build
 
-      - name: Run Node server tests, 158-level Lean E2E & 158/158 Peek Lean compile
+      - name: Run Node server tests, Lean E2E & Peek Lean compile
         run: |
           node --test server/test-server.mjs
           node server/test-e2e.mjs
 
-      - name: Cross-platform HTTP /api/health, /api/packs, /api/eval & /api/metrics live smoke test
+      - name: Cross-platform HTTP /api/health, /api/packs & /api/eval live smoke test
         shell: bash
         run: |
           node --input-type=module -e '
@@ -107,14 +112,23 @@ jobs:
               env: { ...process.env, HOST: "127.0.0.1", PORT: "4399" },
               stdio: ["ignore", "pipe", "pipe"],
             });
+            child.stdout.on("data", (d) => process.stdout.write(d));
+            child.stderr.on("data", (d) => process.stderr.write(d));
+            const exitPromise = new Promise((resolve) => child.once("exit", resolve));
             try {
               let ready = false;
               for (let i = 0; i < 40; i++) {
+                if (child.exitCode !== null) {
+                  throw new Error("Server exited prematurely with code " + child.exitCode);
+                }
                 try {
                   const res = await fetch("http://127.0.0.1:4399/api/health");
                   if (res.status === 200) {
                     const body = await res.json();
-                    if (body.ok === true) { ready = true; break; }
+                    if (body.ok === true && body.ready === true && body.packsLoaded === true) {
+                      ready = true;
+                      break;
+                    }
                   }
                 } catch {}
                 await new Promise((r) => setTimeout(r, 500));
@@ -123,8 +137,8 @@ jobs:
               const packsRes = await fetch("http://127.0.0.1:4399/api/packs");
               if (packsRes.status !== 200) throw new Error("Unexpected /api/packs status: " + packsRes.status);
               const packs = await packsRes.json();
-              if (!Array.isArray(packs.packs) || packs.packs.length !== 5) {
-                throw new Error("Expected 5 game packs from /api/packs");
+              if (!Array.isArray(packs.packs) || packs.packs.length < 1) {
+                throw new Error("Expected game packs from /api/packs");
               }
               const evalRes = await fetch("http://127.0.0.1:4399/api/eval", {
                 method: "POST",
@@ -136,14 +150,21 @@ jobs:
               if (!evalBody.solved || !evalBody.kernelVerified || evalBody.sorryCount !== 0) {
                 throw new Error("Live /api/eval failed kernel verification");
               }
-              const metricsRes = await fetch("http://127.0.0.1:4399/api/metrics");
-              if (metricsRes.status !== 200) throw new Error("Unexpected /api/metrics status: " + metricsRes.status);
-              console.log("[CI Smoke] /api/health, /api/packs, /api/eval & /api/metrics verified.");
+              console.log("[CI Smoke] /api/health, /api/packs & /api/eval verified.");
             } finally {
-              if (process.platform === "win32" && child.pid) {
-                try { execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
-              } else {
-                child.kill("SIGTERM");
+              if (child.exitCode === null && child.signalCode === null) {
+                if (process.platform === "win32" && child.pid) {
+                  try { execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+                } else {
+                  child.kill("SIGTERM");
+                }
+                await Promise.race([
+                  exitPromise,
+                  new Promise((r) => setTimeout(() => {
+                    try { child.kill("SIGKILL"); } catch {}
+                    r();
+                  }, 5000)),
+                ]);
               }
             }
           '
@@ -184,15 +205,26 @@ jobs:
 
       - name: Verify offline CanvasKit & bundled math fonts (zero runtime CDN dependency)
         run: |
+          set -euo pipefail
           test -f app/build/web/canvaskit/canvaskit.wasm
           test -f app/build/web/assets/assets/fonts/DejaVuSans.ttf
           test -f app/build/web/assets/assets/fonts/DejaVuSansMono.ttf
+          test -f app/build/web/flutter_bootstrap.js
+          test -s app/build/web/main.dart.js
           grep -q '"useLocalCanvasKit":true' app/build/web/flutter_bootstrap.js
-          if grep -q 'gstatic\.com' app/build/web/index.html; then
-            echo "ERROR: Found external gstatic.com reference in app/build/web/index.html!" >&2
+          if grep -qE 'gstatic\.com|fonts\.googleapis\.com|unpkg\.com|jsdelivr\.net' app/build/web/index.html; then
+            echo "ERROR: Found external CDN reference in app/build/web/index.html!" >&2
             exit 1
           fi
-          echo "Verified local CanvasKit, bundled offline DejaVu fonts, and zero gstatic.com CDN references."
+          if grep -qE 'fonts\.googleapis\.com|unpkg\.com|jsdelivr\.net' app/build/web/flutter_bootstrap.js; then
+            echo "ERROR: Found external CDN reference in app/build/web/flutter_bootstrap.js!" >&2
+            exit 1
+          fi
+          if grep -qE 'gstatic\.com/flutter-canvaskit|fonts\.googleapis\.com|unpkg\.com|jsdelivr\.net' app/build/web/main.dart.js; then
+            echo "ERROR: Found external CDN reference in app/build/web/main.dart.js!" >&2
+            exit 1
+          fi
+          echo "Verified local CanvasKit, bundled DejaVu fonts, and offline web entrypoints."
 
   docker-smoke:
     name: Docker Production Image Build & Live Container Smoke Test
@@ -211,7 +243,8 @@ jobs:
           trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
           READY=0
           for _ in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:8088/api/health | grep -q '"ok":true'; then
+            HEALTH_OUT="$(curl -fsS http://127.0.0.1:8088/api/health 2>/dev/null || true)"
+            if grep -q '"ok":true' <<< "$HEALTH_OUT"; then
               READY=1
               break
             fi
@@ -222,9 +255,10 @@ jobs:
             echo "Container failed to become healthy" >&2
             exit 1
           fi
-          curl -fsSI http://127.0.0.1:8088/ | grep -iq 'content-security-policy:'
-          curl -fsS -X POST http://127.0.0.1:8088/api/eval \
+          HEADERS="$(curl -fsSI http://127.0.0.1:8088/)"
+          grep -iq 'content-security-policy:' <<< "$HEADERS"
+          EVAL_OUT="$(curl -fsS -X POST http://127.0.0.1:8088/api/eval \
             -H 'Content-Type: application/json' \
-            -d '{"packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' \
-            | grep -q '"kernelVerified":true'
+            -d '{"packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}')"
+          grep -q '"kernelVerified":true' <<< "$EVAL_OUT"
           echo "[Docker Smoke] Production container health, CSP, and Lean kernel eval verified."

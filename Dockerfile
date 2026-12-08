@@ -1,7 +1,6 @@
-# Multi-stage Dockerfile for ProofScratch (Lean 4.33.1 + Flutter 3.50.1 Web + Node 22)
-# Zero Mathlib, zero npm dependencies, SHA-256 verified elan & Flutter SDK downloads, offline Web UI.
+# Multi-stage Dockerfile for ProofScratch (Lean 4 + Flutter Web + Node 22)
 
-# Stage 1: Build Lean 4.33.1 proofscratch-engine & .olean files
+# Stage 1: Build Lean proofscratch-engine & .olean files
 FROM debian:bookworm-slim AS lean-builder
 ARG TARGETARCH
 ARG ELAN_VERSION=4.5.0
@@ -16,10 +15,11 @@ ENV ELAN_HOME=/opt/elan
 ENV PATH=/opt/elan/bin:$PATH
 
 RUN set -eu; \
-    case "${TARGETARCH}" in \
+    ARCH="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${ARCH}" in \
       amd64) TRIPLE="x86_64-unknown-linux-gnu"; SHA="${ELAN_SHA256_AMD64}" ;; \
       arm64) TRIPLE="aarch64-unknown-linux-gnu"; SHA="${ELAN_SHA256_ARM64}" ;; \
-      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+      *) echo "Unsupported architecture: ${ARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/leanprover/elan/releases/download/v${ELAN_VERSION}/elan-${TRIPLE}.tar.gz" -o /tmp/elan.tar.gz; \
     echo "${SHA}  /tmp/elan.tar.gz" | sha256sum -c -; \
@@ -70,7 +70,7 @@ RUN flutter pub get --enforce-lockfile \
     && flutter build web --release --no-web-resources-cdn --suppress-analytics \
     && find build/web -type f \( -name '*.map' -o -name '*.symbols' -o -name '.last_build_id' \) -delete
 
-# Stage 3: Minimal non-root production runtime (Node 22 + Lean worker + offline Flutter Web bundle)
+# Stage 3: Non-root production runtime (Node 22 + Lean worker + offline Flutter Web bundle)
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
@@ -84,22 +84,20 @@ ENV LD_LIBRARY_PATH=/opt/lean-sysroot/lib/lean:/opt/lean-sysroot/lib
 ENV PROOFSCRATCH_ENGINE_BIN=/app/lean/.lake/build/bin/proofscratch-engine
 ENV PROOFSCRATCH_TMP_DIR=/tmp/proofscratch
 
-# Copy Lean toolchain sysroot libs + compiled ProofScratch engine & .oleans
 COPY --from=lean-builder /opt/lean-sysroot/lib /opt/lean-sysroot/lib
 COPY --from=lean-builder /build/lean/lean-toolchain /app/lean/lean-toolchain
 COPY --from=lean-builder /build/lean/.lake/build/bin/proofscratch-engine /app/lean/.lake/build/bin/proofscratch-engine
 COPY --from=lean-builder /build/lean/.lake/build/lib/lean /app/lean/.lake/build/lib/lean
 
-# Selectively copy production Node server files (excluding tests) & offline Flutter Web bundle
-COPY server/package.json server/index.mjs server/leanWorker.mjs server/workerPool.mjs server/validation.mjs server/rateLimit.mjs server/staticAssets.mjs server/metrics.mjs /app/server/
+# Production Node server files (server/test-*.mjs and node_modules excluded via .dockerignore)
+COPY server/ /app/server/
 COPY --from=flutter-builder /build/app/build/web /app/app/build/web
 COPY CREDITS.md LICENSE NOTICE /app/
 
-# Keep /app and /opt/lean-sysroot root-owned (read-only for node); only /tmp/proofscratch is writable
 RUN mkdir -p /tmp/proofscratch && chown -R node:node /tmp/proofscratch
 USER node
 
-# Build-time smoke test: confirm shared libs & Init-only .oleans load and kernel-verify as non-root user
+# Build-time smoke test as non-root user
 RUN printf '%s\n%s\n' '{"id":"smoke-ping","cmd":"ping"}' '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' \
     | /app/lean/.lake/build/bin/proofscratch-engine > /tmp/proofscratch/smoke.out \
     && grep -q '"pong":true' /tmp/proofscratch/smoke.out \

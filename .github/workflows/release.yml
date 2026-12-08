@@ -15,6 +15,24 @@ env:
   ELAN_SHA256_WINDOWS_AMD64: "299606d5465efeb44be5601366c4867e668ca0bad96cf3d4e25654f8e271853c"
 
 jobs:
+  verify:
+    name: Hygiene & Server Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Repository hygiene & leak scan
+        run: node scripts/check_hygiene.mjs
+
+      - name: Run Node server unit tests
+        run: node --test server/test-server.mjs
+
   build-desktop:
     name: Build Release Bundle (${{ matrix.label }})
     strategy:
@@ -56,6 +74,7 @@ jobs:
           mkdir -p /tmp/elan-extract
           tar -xzf /tmp/elan.tar.gz -C /tmp/elan-extract
           /tmp/elan-extract/elan-init -y --default-toolchain "$TC" --no-modify-path
+          rm -rf /tmp/elan.tar.gz /tmp/elan-extract
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned elan v4.5.0 & Lean toolchain (Windows)
@@ -73,16 +92,19 @@ jobs:
           }
           Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
           & (Join-Path $extractDir 'elan-init.exe') -y --default-toolchain $tc --no-modify-path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.elan\bin')
 
-      - name: Build Lean 4.33.1 proof engine
+      - name: Build Lean 4 proof engine
         working-directory: lean
         run: lake build
 
-      - name: Build Flutter desktop release
+      - name: Analyze, test, and build Flutter desktop release
         working-directory: app
         run: |
           flutter pub get --enforce-lockfile
+          dart analyze --fatal-infos
+          flutter test
           flutter build ${{ matrix.target }} --release --suppress-analytics
 
       - name: Package Windows standalone release archive (with minimal Init-only Lean sysroot)
@@ -98,12 +120,12 @@ jobs:
           Copy-Item 'lean\.lake\build\bin\proofscratch-engine.exe' "$stage\lean\.lake\build\bin\"
           Copy-Item -Recurse 'lean\.lake\build\lib\lean' "$stage\lean\.lake\build\lib\lean"
 
-          # Bundle minimal runtime Lean 4.33.1 sysroot (runtime DLLs + Init *.olean* only; omits Std/Lean/LLVM)
+          # Bundle minimal runtime Lean sysroot (runtime DLLs + Init *.olean* only; omits Std/Lean/LLVM)
           $tcRaw = (Get-Content -Path 'lean\lean-toolchain' -Raw).Trim()
           $tcDirName = $tcRaw.Replace('/', '--').Replace(':', '---')
           $tcRoot = Join-Path (Join-Path $env:USERPROFILE '.elan\toolchains') $tcDirName
           Get-ChildItem "$tcRoot\bin\*.dll" | Where-Object {
-            $_.Name -notin @('libLLVM-22.dll', 'libclang-cpp.dll', 'libLake_shared.dll')
+            ($_.Name -notlike 'libLLVM-*.dll') -and ($_.Name -notin @('libclang-cpp.dll', 'libLake_shared.dll'))
           } | Copy-Item -Destination "$sysroot\bin\"
           Copy-Item "$tcRoot\lib\lean\Init.olean*" "$sysroot\lib\lean\"
           $initSrc = "$tcRoot\lib\lean\Init"
@@ -116,14 +138,12 @@ jobs:
             Copy-Item $_.FullName $destFile
           }
 
-          # Clean-environment standalone smoke test (no ELAN_HOME, no elan on PATH, BOM-free stdin file)
-          $smokeIn = Join-Path $env:RUNNER_TEMP 'ps-smoke-in.ndjson'
-          [System.IO.File]::WriteAllBytes($smokeIn, [System.Text.Encoding]::ASCII.GetBytes('{"id":"smoke-ping","cmd":"ping"}' + "`n" + '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' + "`n"))
+          # Clean-environment standalone smoke test (no ELAN_HOME, no elan on PATH)
           $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = 'cmd.exe'
-          $psi.Arguments = "/c `"`"$stage\lean\.lake\build\bin\proofscratch-engine.exe`" < `"$smokeIn`"`""
+          $psi.FileName = "$stage\lean\.lake\build\bin\proofscratch-engine.exe"
           $psi.WorkingDirectory = "$stage\lean"
           $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
           $psi.RedirectStandardOutput = $true
           $psi.RedirectStandardError = $true
           $psi.EnvironmentVariables.Clear()
@@ -132,17 +152,48 @@ jobs:
           $psi.EnvironmentVariables['LEAN_SYSROOT'] = $sysroot
           $psi.EnvironmentVariables['LEAN_PATH'] = "$stage\lean\.lake\build\lib\lean;$sysroot\lib\lean"
           $proc = [System.Diagnostics.Process]::Start($psi)
-          $stdout = $proc.StandardOutput.ReadToEnd()
-          $stderr = $proc.StandardError.ReadToEnd()
-          $proc.WaitForExit(15000) | Out-Null
-          Remove-Item -Force -ErrorAction SilentlyContinue $smokeIn
-          if ($proc.ExitCode -ne 0 -or ($stdout -notmatch '"pong":true') -or ($stdout -notmatch '"kernelVerified":true')) {
-            throw "Standalone Windows smoke test failed! exit=$($proc.ExitCode) out=$stdout err=$stderr"
+          try {
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $smokePayload = '{"id":"smoke-ping","cmd":"ping"}' + "`n" + '{"id":"smoke-eval","cmd":"eval","packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' + "`n"
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes($smokePayload)
+            $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+            $proc.StandardInput.BaseStream.Flush()
+            $proc.StandardInput.Close()
+            if (-not $proc.WaitForExit(15000)) {
+              try { $proc.Kill() } catch {}
+              throw "Standalone Windows smoke test timed out after 15s!"
+            }
+            $stdout = $stdoutTask.GetAwaiter().GetResult()
+            $stderr = $stderrTask.GetAwaiter().GetResult()
+            if ($proc.ExitCode -ne 0 -or ($stdout -notmatch '"pong":true') -or ($stdout -notmatch '"kernelVerified":true')) {
+              throw "Standalone Windows smoke test failed! exit=$($proc.ExitCode) out=$stdout err=$stderr"
+            }
+          } finally {
+            $proc.Dispose()
           }
           Write-Output "Standalone Windows smoke test PASSED (zero elan)."
 
           Copy-Item 'LICENSE', 'NOTICE', 'CREDITS.md', 'README.md' $stage
           Compress-Archive -Path $stage -DestinationPath "proofscratch-windows-x64.zip" -Force
+
+          # Compile single-file Windows per-user installer (.exe) via Inno Setup 6
+          $iscc = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+          if (-not $iscc) {
+            $candidates = @(
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+              (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+            )
+            $iscc = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          }
+          $tagVer = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { '1.2.0' }
+          & $iscc "/DAppVersion=$tagVer" "/DStageDir=$stage" "/DOutputDir=$PWD" "/DOutputBaseName=proofscratch-windows-x64-setup" 'scripts\windows_installer.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Linux standalone release archive (with minimal Init-only Lean sysroot)
         if: runner.os == 'Linux'
@@ -157,7 +208,7 @@ jobs:
           cp lean/.lake/build/bin/proofscratch-engine "$STAGE/lean/.lake/build/bin/"
           cp -a lean/.lake/build/lib/lean "$STAGE/lean/.lake/build/lib/lean"
 
-          # Bundle minimal runtime Lean 4.33.1 sysroot (shared libs + Init *.olean* only; omits Std/Lean/static .a)
+          # Bundle minimal runtime Lean sysroot (shared libs + Init *.olean* only; omits Std/Lean/static .a)
           TC_RAW="$(tr -d '\r\n' < lean/lean-toolchain)"
           TC_DIR="$(printf '%s' "$TC_RAW" | sed 's|/|--|g; s|:|---|g')"
           TC_LIB="$HOME/.elan/toolchains/${TC_DIR}/lib"
@@ -188,7 +239,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-desktop
+    needs: [verify, build-desktop]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -207,13 +258,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cat <<'EOF' > release-notes.md
-          ## ProofScratch ${GITHUB_REF_NAME}
+          {
+            printf '## ProofScratch %s\n\n' "${GITHUB_REF_NAME}"
+            cat <<'EOF'
+          Standalone desktop bundles include the Flutter desktop UI, compiled `proofscratch-engine`, and a minimal `Init`-only Lean 4 runtime sysroot (`lean/sysroot/`). **No `elan` or Lean toolchain installation is required.**
 
-          Standalone desktop bundles include the Flutter desktop UI, compiled `proofscratch-engine`, and a minimal `Init`-only Lean 4.33.1 runtime sysroot (`lean/sysroot/`). **No `elan` or Lean toolchain installation is required.**
-
-          ### Quick Launch
-          - **Windows (`proofscratch-windows-x64.zip`):** Extract and run `proofscratch-windows-x64\proofscratch_app.exe`.
+          ### Quick Install & Launch
+          - **Windows Installer (`proofscratch-windows-x64-setup.exe`):** Double-click to install (per-user, no admin prompt, creates Start Menu and optional Desktop shortcuts). Re-run a newer installer to upgrade in place while keeping your saved progress.
+          - **Windows Portable (`proofscratch-windows-x64.zip`):** Extract and run `proofscratch-windows-x64\proofscratch_app.exe`.
           - **Linux (`proofscratch-linux-x64.tar.gz`):** Extract and run `./proofscratch-linux-x64/proofscratch_app`.
           - **Docker / Self-Hosted Web:** See `README.md` (`docker build -t proofscratch . && docker run -p 8080:8080 proofscratch`).
 
@@ -223,12 +275,12 @@ jobs:
           sha256sum --ignore-missing -c SHA256SUMS.txt
 
           # Windows PowerShell
-          Get-FileHash .\proofscratch-windows-x64.zip -Algorithm SHA256
+          Get-FileHash .\proofscratch-windows-x64-setup.exe -Algorithm SHA256
           ```
 
           See `CHANGELOG.md` for full release details.
           EOF
-          sed -i "s|\${GITHUB_REF_NAME}|${GITHUB_REF_NAME}|g" release-notes.md
+          } > release-notes.md
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "ProofScratch ${GITHUB_REF_NAME}" \

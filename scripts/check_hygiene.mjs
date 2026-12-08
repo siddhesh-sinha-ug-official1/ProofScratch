@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 /**
- * Deterministic repository hygiene & leak scanner for ProofScratch.
+ * Repository hygiene and leak scanner for ProofScratch.
  * Scans all tracked and untracked non-ignored files reported by git.
  */
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const BINARY_EXTS = new Set([
@@ -21,10 +20,8 @@ const BINARY_EXTS = new Set([
   '.jar', '.keystore', '.jks',
 ]);
 
-// Build patterns dynamically where helpful so this file stays self-clean
-const DRIVE_PATH_RE = /\b[A-Za-z]:[/\\]/;
-const USER_DIR_RE = /[/\\](?:Users|home)[/\\][^/\\\s"'`]+[/\\]/i;
-// Optional comma-separated extra substrings to block locally (e.g. HYGIENE_BLOCKLIST=myhandle)
+export const DRIVE_PATH_RE = /(?:^|[\s"'`(=,;[{])[A-Za-z]:(?:\\|\/(?!\/))/;
+export const USER_DIR_RE = /(?:^|[\s"'`(=,;[{]|[A-Za-z]:|file:\/\/)[/\\](?:Users|home)[/\\][^/\\\s"'`]+[/\\]/i;
 const EXTRA_BLOCKLIST = (process.env.HYGIENE_BLOCKLIST || '')
   .split(',')
   .map((s) => s.trim())
@@ -38,12 +35,16 @@ const SECRET_PATTERNS = [
 const ELAN_MASTER_RE = /raw\.githubusercontent\.com\/leanprover\/elan\/master/i;
 const RIGHTS_RESERVED_RE = /all rights reserved/i;
 
+function isLeanIdentChar(ch) {
+  return Boolean(ch && /[A-Za-z0-9_'\u0391-\u03C9]/.test(ch));
+}
+
 /**
  * Strips Lean 4 line comments (`-- ...`), nested block comments (`/- ... -/`),
- * and double-quoted string literals while preserving line numbers (`\n`) so
- * `\bsorry\b` matches only live Lean tactic/term code.
+ * character literals (`'a'`, `'"'`, `'\''`), raw strings (`r#"..."#`), and
+ * double-quoted strings while preserving line numbers (`\n`).
  */
-function stripLeanCommentsAndStrings(src) {
+export function stripLeanCommentsAndStrings(src) {
   let out = '';
   let i = 0;
   const n = src.length;
@@ -84,6 +85,50 @@ function stripLeanCommentsAndStrings(src) {
       continue;
     }
 
+    // Raw string literals: r"...", r#"..."#, r##"..."##
+    if (ch === 'r' && (i === 0 || !isLeanIdentChar(src[i - 1]))) {
+      let j = i + 1;
+      while (j < n && src[j] === '#') j++;
+      if (j < n && src[j] === '"') {
+        const hashCount = j - (i + 1);
+        out += ' '.repeat(j - i + 1);
+        i = j + 1;
+        while (i < n) {
+          if (src[i] === '"') {
+            let k = 0;
+            while (k < hashCount && i + 1 + k < n && src[i + 1 + k] === '#') {
+              k++;
+            }
+            if (k === hashCount) {
+              out += ' '.repeat(1 + hashCount);
+              i += 1 + hashCount;
+              break;
+            }
+          }
+          out += src[i] === '\n' ? '\n' : ' ';
+          i++;
+        }
+        continue;
+      }
+    }
+
+    // Character literals: 'a', '"', '\'', '\\', '\x22', '\u0022'
+    if (ch === "'" && (i === 0 || !isLeanIdentChar(src[i - 1]))) {
+      if (next === '\\') {
+        const tail = src.slice(i);
+        const escMatch = /^'\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[^\n])'/.exec(tail);
+        if (escMatch) {
+          out += ' '.repeat(escMatch[0].length);
+          i += escMatch[0].length;
+          continue;
+        }
+      } else if (i + 2 < n && next !== "'" && next !== '\n' && src[i + 2] === "'") {
+        out += '   ';
+        i += 3;
+        continue;
+      }
+    }
+
     if (ch === '"') {
       out += ' ';
       i++;
@@ -114,13 +159,10 @@ function stripLeanCommentsAndStrings(src) {
 function listCandidateFiles() {
   const stdout = execFileSync(
     'git',
-    ['ls-files', '--cached', '--others', '--exclude-standard'],
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
     { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  return stdout.split('\0').filter((entry) => entry.length > 0);
 }
 
 function isRightsReservedCheckedFile(rel) {
@@ -155,7 +197,6 @@ function main() {
     const content = fs.readFileSync(abs, 'utf8');
     const lines = content.split(/\r?\n/);
 
-    // Optional local blocklist via HYGIENE_BLOCKLIST env var (never hardcoded in repo)
     if (EXTRA_BLOCKLIST.length > 0) {
       for (let i = 0; i < lines.length; i++) {
         const lower = lines[i].toLowerCase();
@@ -167,7 +208,6 @@ function main() {
       }
     }
 
-    // Skip only this scanner's own regex definitions & third-party font license text
     if (rel === 'scripts/check_hygiene.mjs' || rel === 'app/assets/fonts/DEJAVU_LICENSE.txt') {
       continue;
     }
@@ -193,8 +233,7 @@ function main() {
       }
     }
 
-    // Strip Lean comments & string literals before checking for `sorry` tactics
-    if (rel.startsWith('lean/ProofScratch/') && rel.endsWith('.lean')) {
+    if (rel.startsWith('lean/') && rel.endsWith('.lean')) {
       const stripped = stripLeanCommentsAndStrings(content);
       const strippedLines = stripped.split(/\r?\n/);
       for (let i = 0; i < strippedLines.length; i++) {
@@ -216,4 +255,10 @@ function main() {
   console.log(`[check_hygiene] PASS (${scanned} files scanned, 0 violations)`);
 }
 
-main();
+const isMainEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMainEntry) {
+  main();
+}
