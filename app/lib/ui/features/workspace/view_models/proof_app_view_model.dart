@@ -555,6 +555,115 @@ class ProofAppViewModel extends ChangeNotifier {
     await _evaluateCurrentTree();
   }
 
+  Future<void> insertBlockAt(
+    String branchKey,
+    int index,
+    StepNode node,
+  ) async {
+    final currentBranchSteps = TreeOps.getBranchSteps(_steps, branchKey);
+    if (currentBranchSteps == null) return;
+    final insertIdx = index.clamp(0, currentBranchSteps.length);
+
+    _pushUndoSnapshot();
+    _steps = TreeOps.insertStepAt(_steps, branchKey, insertIdx, node);
+    _expandedSolvedBranches = TreeOps.rewriteExpandedAfterMutation(
+      _expandedSolvedBranches,
+      branchKey,
+      insertedAt: insertIdx,
+    );
+    final newStepKey = TreeOps.joinStepKey(branchKey, insertIdx);
+    _focusedStepKey = null;
+
+    final isAlwaysBranching =
+        node.kind == 'induction' || node.kind == 'constructor';
+    final isDynamicCases = node.kind == 'cases';
+    if (isAlwaysBranching) {
+      _focusedBranchKey = TreeOps.joinBranchKey(newStepKey, 0);
+    } else {
+      _focusedBranchKey = branchKey;
+    }
+    _rewriteTarget = '';
+    _rewriteOcc = 0;
+    _safeNotify();
+
+    await _evaluateCurrentTree(
+      autoAdvanceSolvedBranch: !isAlwaysBranching,
+      fallbackBranchIfMissing: branchKey,
+      autoEnterBranchesForStepKey: isDynamicCases ? newStepKey : null,
+    );
+  }
+
+  Future<void> reorderBlockTo(
+    String sourceStepKey,
+    String targetBranchKey,
+    int targetIndex,
+  ) async {
+    final parsed = TreeOps.splitStepKey(sourceStepKey);
+    if (parsed == null) return;
+    // Prevent dropping a C-block inside one of its own child branches
+    if (targetBranchKey == sourceStepKey ||
+        targetBranchKey.startsWith('$sourceStepKey.b')) {
+      return;
+    }
+    final sourceList = TreeOps.getBranchSteps(_steps, parsed.branchKey);
+    if (sourceList == null || parsed.index >= sourceList.length) return;
+
+    if (parsed.branchKey == targetBranchKey) {
+      var destIdx = targetIndex.clamp(0, sourceList.length);
+      if (destIdx > parsed.index) destIdx -= 1;
+      destIdx = destIdx.clamp(0, sourceList.length - 1);
+      if (destIdx == parsed.index) return;
+
+      _pushUndoSnapshot();
+      _steps =
+          TreeOps.moveStep(_steps, parsed.branchKey, parsed.index, destIdx);
+      _expandedSolvedBranches = TreeOps.rewriteExpandedAfterMutation(
+        _expandedSolvedBranches,
+        parsed.branchKey,
+        movedFrom: parsed.index,
+        movedTo: destIdx,
+      );
+      _focusedStepKey = null;
+      _focusedBranchKey = parsed.branchKey;
+      final nextSelected = TreeOps.joinStepKey(parsed.branchKey, destIdx);
+      _safeNotify();
+      await _evaluateCurrentTree(selectStepAfterEval: nextSelected);
+      return;
+    }
+
+    // Cross-branch drag move: remove from source branch, adjust target branch key, insert at target
+    final movedNode = sourceList[parsed.index];
+    final adjustedTargetBranch =
+        TreeOps.rewriteFocusAfterRemove(targetBranchKey, sourceStepKey);
+    final withoutSource = TreeOps.removeStepByKey(_steps, sourceStepKey);
+    final destList =
+        TreeOps.getBranchSteps(withoutSource, adjustedTargetBranch);
+    if (destList == null) return;
+    final clampedIdx = targetIndex.clamp(0, destList.length);
+
+    _pushUndoSnapshot();
+    _steps = TreeOps.insertStepAt(
+      withoutSource,
+      adjustedTargetBranch,
+      clampedIdx,
+      movedNode,
+    );
+    _expandedSolvedBranches = TreeOps.rewriteExpandedAfterMutation(
+      TreeOps.rewriteExpandedAfterMutation(
+        _expandedSolvedBranches,
+        parsed.branchKey,
+        removedAt: parsed.index,
+      ),
+      adjustedTargetBranch,
+      insertedAt: clampedIdx,
+    );
+    _focusedStepKey = null;
+    _focusedBranchKey = adjustedTargetBranch;
+    _rewriteTarget = '';
+    _safeNotify();
+    await _evaluateCurrentTree(fallbackBranchIfMissing: adjustedTargetBranch);
+  }
+
   Future<void> moveBlock(String stepKey, int delta) async {
     final parsed = TreeOps.splitStepKey(stepKey);
     if (parsed == null) return;

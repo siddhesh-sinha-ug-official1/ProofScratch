@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme.dart';
@@ -132,9 +132,8 @@ class _LevelStudioViewState extends State<LevelStudioView> {
                               ),
                               padding: const EdgeInsets.only(right: 6),
                               child: _LevelTabPill(
-                                label: item.isBoss
-                                    ? '👑 L${item.id}'
-                                    : 'L${item.id}',
+                                label: 'L${item.id}',
+                                isBoss: item.isBoss,
                                 tooltip: 'L${item.id}: ${item.title}',
                                 selected: item.id == lv.id,
                                 solved: vm.solvedKeys.contains(item.storageKey),
@@ -191,9 +190,58 @@ class _LevelStudioViewState extends State<LevelStudioView> {
                     );
                   }
                   if (constraints.maxWidth >= 680) {
+                    final compactGoal = vm.activeSnapshot.goals.isNotEmpty
+                        ? '⊢ ${vm.activeSnapshot.goals.first}'
+                        : '✓ All goals proved!';
                     return Column(
                       children: [
-                        if (isSolved) _CompactSolvedBanner(vm: vm),
+                        if (isSolved)
+                          _CompactSolvedBanner(vm: vm)
+                        else
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: errMsg != null
+                                  ? ScratchPalette.errorBg
+                                  : const Color(0xFFEFF6FF),
+                              border: const Border(
+                                bottom: BorderSide(
+                                  color: ScratchPalette.borderLight,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  errMsg != null
+                                      ? Icons.error_outline_rounded
+                                      : Icons.flag_circle_outlined,
+                                  size: 16,
+                                  color: errMsg != null
+                                      ? ScratchPalette.errorInk
+                                      : ScratchPalette.motionBorder,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    errMsg ?? compactGoal,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: mathMonoStyle.copyWith(
+                                      fontSize: 13,
+                                      color: errMsg != null
+                                          ? ScratchPalette.errorInk
+                                          : ScratchPalette.motionBorder,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Expanded(
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -427,7 +475,11 @@ class _CompactSolvedBanner extends StatelessWidget {
       color: ScratchPalette.successBg,
       child: Row(
         children: [
-          const Text('🎉', style: TextStyle(fontSize: 18)),
+          const Icon(
+            Icons.verified_rounded,
+            size: 20,
+            color: ScratchPalette.finishFill,
+          ),
           const SizedBox(width: 8),
           const Expanded(
             child: Text(
@@ -457,6 +509,7 @@ class _CompactSolvedBanner extends StatelessWidget {
 class _LevelTabPill extends StatelessWidget {
   const _LevelTabPill({
     required this.label,
+    required this.isBoss,
     required this.tooltip,
     required this.selected,
     required this.solved,
@@ -466,6 +519,7 @@ class _LevelTabPill extends StatelessWidget {
   });
 
   final String label;
+  final bool isBoss;
   final String tooltip;
   final bool selected;
   final bool solved;
@@ -513,6 +567,14 @@ class _LevelTabPill extends StatelessWidget {
                       size: 13,
                       color:
                           selected ? Colors.white : ScratchPalette.finishFill,
+                    ),
+                    const SizedBox(width: 4),
+                  ] else if (isBoss) ...[
+                    Icon(
+                      Icons.workspace_premium_rounded,
+                      size: 13,
+                      color:
+                          selected ? Colors.white : ScratchPalette.orangeFill,
                     ),
                     const SizedBox(width: 4),
                   ],

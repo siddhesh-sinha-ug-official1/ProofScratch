@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/game_models.dart';
 import '../../../../domain/models/step_node.dart';
 import '../../../core/theme.dart';
 import '../view_models/proof_app_view_model.dart';
+import 'block_drag_data.dart';
 import 'shared_widgets.dart';
 import 'term_input_dialog.dart';
 
@@ -165,7 +166,7 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                 ),
                 const SizedBox(height: 3),
                 const Text(
-                  'Tap any block to snap it into the glowing proof slot.',
+                  'Tap or drag any block onto the proof canvas.',
                   style:
                       TextStyle(fontSize: 12, color: ScratchPalette.inkMuted),
                 ),
@@ -247,7 +248,18 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                         _tacticButton(
                           kind: 'rfl',
                           label: 'rfl',
-                          subtitle: 'both sides match!',
+                          subtitle: lv.packId == 'nng4' &&
+                                  lv.worldId == 'tutorial' &&
+                                  lv.id == 1 &&
+                                  vm.steps.isEmpty
+                              ? 'Start here — click or drag!'
+                              : 'both sides match!',
+                          highlight: lv.packId == 'nng4' &&
+                              lv.worldId == 'tutorial' &&
+                              lv.id == 1 &&
+                              vm.steps.isEmpty,
+                          dragNodeBuilder: () =>
+                              StepNode(uid: TreeOps.nextUid(), kind: 'rfl'),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(uid: TreeOps.nextUid(), kind: 'rfl'),
@@ -259,6 +271,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'trivial',
                           label: 'trivial',
                           subtitle: 'close True goal',
+                          dragNodeBuilder: () =>
+                              StepNode(uid: TreeOps.nextUid(), kind: 'trivial'),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(uid: TreeOps.nextUid(), kind: 'trivial'),
@@ -270,6 +284,10 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'contradiction',
                           label: 'contradiction',
                           subtitle: 'clash in assumptions',
+                          dragNodeBuilder: () => StepNode(
+                            uid: TreeOps.nextUid(),
+                            kind: 'contradiction',
+                          ),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(
@@ -284,6 +302,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'decide',
                           label: 'decide',
                           subtitle: 'auto check truth',
+                          dragNodeBuilder: () =>
+                              StepNode(uid: TreeOps.nextUid(), kind: 'decide'),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(uid: TreeOps.nextUid(), kind: 'decide'),
@@ -315,6 +335,17 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'induction',
                           label: 'induction [n]',
                           subtitle: 'base 0 + step succ d',
+                          dragNodeBuilder: _defaultInductionTarget(snap) != null
+                              ? () => StepNode(
+                                    uid: TreeOps.nextUid(),
+                                    kind: 'induction',
+                                    target: _defaultInductionTarget(snap)!,
+                                    branches: const [
+                                      <StepNode>[],
+                                      <StepNode>[],
+                                    ],
+                                  )
+                              : null,
                           onTap: () => unawaited(_pickInduction(context, snap)),
                         ),
                       if (tactics.contains(TacticKind.cases))
@@ -329,6 +360,11 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'constructor',
                           label: 'constructor',
                           subtitle: 'split ∧ / ↔ goal',
+                          dragNodeBuilder: () => StepNode(
+                            uid: TreeOps.nextUid(),
+                            kind: 'constructor',
+                            branches: const [<StepNode>[], <StepNode>[]],
+                          ),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(
@@ -385,6 +421,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'left',
                           label: 'left',
                           subtitle: 'prove left of ∨',
+                          dragNodeBuilder: () =>
+                              StepNode(uid: TreeOps.nextUid(), kind: 'left'),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(uid: TreeOps.nextUid(), kind: 'left'),
@@ -396,6 +434,8 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'right',
                           label: 'right',
                           subtitle: 'prove right of ∨',
+                          dragNodeBuilder: () =>
+                              StepNode(uid: TreeOps.nextUid(), kind: 'right'),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(uid: TreeOps.nextUid(), kind: 'right'),
@@ -407,6 +447,11 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'symm',
                           label: 'symm$atSuffix',
                           subtitle: 'flip a = b',
+                          dragNodeBuilder: () => StepNode(
+                            uid: TreeOps.nextUid(),
+                            kind: 'symm',
+                            target: targetHyp,
+                          ),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(
@@ -422,6 +467,11 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'simp_add',
                           label: 'simp_add$atSuffix',
                           subtitle: 'rearrange + terms',
+                          dragNodeBuilder: () => StepNode(
+                            uid: TreeOps.nextUid(),
+                            kind: 'simp_add',
+                            target: targetHyp,
+                          ),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(
@@ -437,6 +487,11 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
                           kind: 'contrapose',
                           label: 'contrapose$atSuffix',
                           subtitle: 'flip P → Q to ¬Q → ¬P',
+                          dragNodeBuilder: () => StepNode(
+                            uid: TreeOps.nextUid(),
+                            kind: 'contrapose',
+                            target: targetHyp,
+                          ),
                           onTap: () => unawaited(
                             _snap(
                               StepNode(
@@ -659,20 +714,65 @@ class _BlockPaletteWidgetState extends State<BlockPaletteWidget> {
     );
   }
 
+  String? _defaultInductionTarget(StateSnapshot snap) {
+    final natVars = snap.objects
+        .where((o) => o.type == 'ℕ' || o.type == 'MyNat')
+        .map((o) => o.name)
+        .toList();
+    if (natVars.length == 1) return natVars.first;
+    if (natVars.isEmpty && snap.objects.length == 1) {
+      return snap.objects.first.name;
+    }
+    return null;
+  }
+
   Widget _tacticButton({
     required String kind,
     required String label,
     required String subtitle,
     required VoidCallback onTap,
+    StepNode Function()? dragNodeBuilder,
+    bool highlight = false,
   }) {
     final c = ScratchPalette.colorsForKind(kind);
-    return ScratchChipButton(
+    Widget button = ScratchChipButton(
       label: label,
       subtitle: subtitle,
       color: c.fill,
-      borderColor: c.border,
+      borderColor: highlight ? ScratchPalette.hatFill : c.border,
       foreground: c.fg,
       onTap: onTap,
+    );
+    if (highlight) {
+      button = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: ScratchPalette.hatFill.withValues(alpha: 0.55),
+              blurRadius: 10,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        child: button,
+      );
+    }
+    if (dragNodeBuilder == null) return button;
+    final payload = PaletteBlockDragData(
+      buildNode: dragNodeBuilder,
+      label: label,
+      fill: c.fill,
+      border: c.border,
+      fg: c.fg,
+    );
+    return Draggable<BlockDragData>(
+      data: payload,
+      maxSimultaneousDrags: 1,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: DraggedBlockFeedback(data: payload),
+      childWhenDragging: Opacity(opacity: 0.45, child: button),
+      child: button,
     );
   }
 
@@ -990,8 +1090,9 @@ class _RewriteRuleTile extends StatelessWidget {
     final arrow = reverse ? '← ' : '';
     final occSuffix = occ > 0 ? ' #$occ' : '';
     final atSuffix = target.isEmpty ? '' : ' at $target';
+    final displayLabel = 'rw [$arrow$ruleId]$occSuffix$atSuffix';
 
-    return Opacity(
+    final tile = Opacity(
       opacity: disabled ? 0.45 : 1.0,
       child: Tooltip(
         message: disabled
@@ -1023,7 +1124,7 @@ class _RewriteRuleTile extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'rw [$arrow$ruleId]$occSuffix$atSuffix',
+                              displayLabel,
                               style: mathMonoStyle.copyWith(
                                 color: Colors.white,
                                 fontSize: 12.4,
@@ -1089,6 +1190,30 @@ class _RewriteRuleTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (disabled) return tile;
+    final payload = PaletteBlockDragData(
+      buildNode: () => StepNode(
+        uid: TreeOps.nextUid(),
+        kind: 'rw',
+        rule: ruleId,
+        rev: reverse,
+        target: target,
+        occ: occ,
+      ),
+      label: displayLabel,
+      fill: fill,
+      border: border,
+      fg: Colors.white,
+    );
+    return Draggable<BlockDragData>(
+      data: payload,
+      maxSimultaneousDrags: 1,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: DraggedBlockFeedback(data: payload),
+      childWhenDragging: Opacity(opacity: 0.45, child: tile),
+      child: tile,
     );
   }
 }

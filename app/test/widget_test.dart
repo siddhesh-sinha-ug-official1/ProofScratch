@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proofscratch_app/data/repositories/proof_repository.dart';
@@ -705,6 +705,13 @@ void main() {
             await vm.openLevel(packId: 'nng4', worldId: 'tutorial', levelId: 1);
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
+            // Tablet (800px) must keep Current Goal visible above Proof Blocks tab
+            if (size.width == 800) {
+              expect(
+                find.textContaining('⊢ 37 * x + q = 37 * x + q'),
+                findsOneWidget,
+              );
+            }
 
             // SetupScreen with supportsLocal: true on 360x800!
             vm.openSetup();
@@ -714,6 +721,62 @@ void main() {
         } finally {
           semanticsHandle.dispose();
         }
+      },
+    );
+
+    testWidgets(
+      'Scratch drag-and-drop from Block Tray snaps into canvas & reorderBlockTo preserves order',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final vm = _createTestVm();
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        await vm.openLevel(packId: 'nng4', worldId: 'tutorial', levelId: 1);
+
+        await tester.pumpWidget(ProofScratchApp(viewModel: vm));
+        await tester.pumpAndSettle();
+
+        // Drag `rfl` from BlockPaletteWidget onto the active snap target in ProofStackWidget
+        final rflTile = find.descendant(
+          of: find.byType(BlockPaletteWidget),
+          matching: find.text('rfl'),
+        );
+        final snapTarget = find.textContaining('Active snap target');
+        expect(rflTile, findsOneWidget);
+        expect(snapTarget, findsOneWidget);
+
+        final gesture = await tester.startGesture(tester.getCenter(rflTile));
+        await tester.pump();
+        await gesture.moveTo(tester.getCenter(snapTarget));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(vm.steps.length, 1);
+        expect(vm.steps.first.kind, 'rfl');
+        expect(find.text('Level Proved!'), findsOneWidget);
+
+        // Verify programmatic insertBlockAt & reorderBlockTo
+        await vm.retryLevel();
+        await vm.insertBlockAt(
+          '',
+          0,
+          StepNode(uid: TreeOps.nextUid(), kind: 'symm'),
+        );
+        await vm.insertBlockAt(
+          '',
+          1,
+          StepNode(uid: TreeOps.nextUid(), kind: 'rfl'),
+        );
+        expect(vm.steps.map((s) => s.kind).toList(), ['symm', 'rfl']);
+        await vm.reorderBlockTo('1', '', 0);
+        expect(vm.steps.map((s) => s.kind).toList(), ['rfl', 'symm']);
       },
     );
   });
