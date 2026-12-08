@@ -59,6 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV PATH=/opt/flutter/bin:$PATH
 WORKDIR /build/app
 COPY app/pubspec.yaml app/pubspec.lock app/analysis_options.yaml ./
+COPY app/assets ./assets
 COPY app/lib ./lib
 COPY app/web ./web
 RUN flutter pub get --enforce-lockfile \
@@ -86,7 +87,7 @@ COPY --from=lean-builder /build/lean/.lake/build/bin/proofscratch-engine /app/le
 COPY --from=lean-builder /build/lean/.lake/build/lib/lean /app/lean/.lake/build/lib/lean
 
 # Selectively copy production Node server files (excluding tests) & offline Flutter Web bundle
-COPY server/package.json server/index.mjs server/leanWorker.mjs server/workerPool.mjs /app/server/
+COPY server/package.json server/index.mjs server/leanWorker.mjs server/workerPool.mjs server/validation.mjs server/rateLimit.mjs server/staticAssets.mjs server/metrics.mjs /app/server/
 COPY --from=flutter-builder /build/app/build/web /app/app/build/web
 COPY CREDITS.md LICENSE NOTICE /app/
 

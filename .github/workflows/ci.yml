@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   ELAN_VERSION: "4.5.0"
   ELAN_SHA256_LINUX_AMD64: "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4"
@@ -23,10 +27,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -34,7 +38,7 @@ jobs:
         run: node scripts/check_hygiene.mjs
 
       - name: Cache elan & Lake build artifacts
-        uses: actions/cache@0c45773b623bea8c8e75f6c82b208c3cf94d9d67 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.elan
@@ -90,13 +94,15 @@ jobs:
         run: lake build
 
       - name: Run Node server tests, 158-level Lean E2E & 158/158 Peek Lean compile
-        run: npm --prefix server test
+        run: |
+          node --test server/test-server.mjs
+          node server/test-e2e.mjs
 
-      - name: Cross-platform HTTP /api/health & /api/packs live smoke test
+      - name: Cross-platform HTTP /api/health, /api/packs, /api/eval & /api/metrics live smoke test
         shell: bash
         run: |
           node --input-type=module -e '
-            import { spawn } from "node:child_process";
+            import { execFileSync, spawn } from "node:child_process";
             const child = spawn(process.execPath, ["server/index.mjs"], {
               env: { ...process.env, HOST: "127.0.0.1", PORT: "4399" },
               stdio: ["ignore", "pipe", "pipe"],
@@ -120,9 +126,25 @@ jobs:
               if (!Array.isArray(packs.packs) || packs.packs.length !== 5) {
                 throw new Error("Expected 5 game packs from /api/packs");
               }
-              console.log("[CI Smoke] /api/health 200 & /api/packs 5 packs verified.");
+              const evalRes = await fetch("http://127.0.0.1:4399/api/eval", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ packId: "nng4", worldId: "tutorial", levelId: 1, steps: [{ kind: "rfl" }] }),
+              });
+              if (evalRes.status !== 200) throw new Error("Unexpected /api/eval status: " + evalRes.status);
+              const evalBody = await evalRes.json();
+              if (!evalBody.solved || !evalBody.kernelVerified || evalBody.sorryCount !== 0) {
+                throw new Error("Live /api/eval failed kernel verification");
+              }
+              const metricsRes = await fetch("http://127.0.0.1:4399/api/metrics");
+              if (metricsRes.status !== 200) throw new Error("Unexpected /api/metrics status: " + metricsRes.status);
+              console.log("[CI Smoke] /api/health, /api/packs, /api/eval & /api/metrics verified.");
             } finally {
-              child.kill();
+              if (process.platform === "win32" && child.pid) {
+                try { execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+              } else {
+                child.kill("SIGTERM");
+              }
             }
           '
 
@@ -131,7 +153,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Flutter (pinned 3.50.1)
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -148,9 +170,9 @@ jobs:
         working-directory: app
         run: dart format --output=none --set-exit-if-changed lib test
 
-      - name: Dart static analysis
+      - name: Dart strict static analysis (zero errors, warnings, or infos)
         working-directory: app
-        run: dart analyze
+        run: dart analyze --fatal-infos
 
       - name: Flutter unit & widget tests
         working-directory: app
@@ -160,12 +182,49 @@ jobs:
         working-directory: app
         run: flutter build web --release --no-web-resources-cdn --suppress-analytics
 
-      - name: Verify offline local CanvasKit bundle (zero runtime CDN dependency)
+      - name: Verify offline CanvasKit & bundled math fonts (zero runtime CDN dependency)
         run: |
           test -f app/build/web/canvaskit/canvaskit.wasm
+          test -f app/build/web/assets/assets/fonts/DejaVuSans.ttf
+          test -f app/build/web/assets/assets/fonts/DejaVuSansMono.ttf
           grep -q '"useLocalCanvasKit":true' app/build/web/flutter_bootstrap.js
           if grep -q 'gstatic\.com' app/build/web/index.html; then
             echo "ERROR: Found external gstatic.com reference in app/build/web/index.html!" >&2
             exit 1
           fi
-          echo "Verified local CanvasKit bundle and useLocalCanvasKit:true in app/build/web."
+          echo "Verified local CanvasKit, bundled offline DejaVu fonts, and zero gstatic.com CDN references."
+
+  docker-smoke:
+    name: Docker Production Image Build & Live Container Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build multi-stage production Docker image
+        run: docker build -t proofscratch:ci .
+
+      - name: Verify live container (/api/health, /api/eval, CSP & offline static UI)
+        run: |
+          set -euo pipefail
+          CID="$(docker run -d -p 127.0.0.1:8088:8080 proofscratch:ci)"
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          READY=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8088/api/health | grep -q '"ok":true'; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            docker logs "$CID"
+            echo "Container failed to become healthy" >&2
+            exit 1
+          fi
+          curl -fsSI http://127.0.0.1:8088/ | grep -iq 'content-security-policy:'
+          curl -fsS -X POST http://127.0.0.1:8088/api/eval \
+            -H 'Content-Type: application/json' \
+            -d '{"packId":"nng4","worldId":"tutorial","levelId":1,"steps":[{"kind":"rfl"}]}' \
+            | grep -q '"kernelVerified":true'
+          echo "[Docker Smoke] Production container health, CSP, and Lean kernel eval verified."

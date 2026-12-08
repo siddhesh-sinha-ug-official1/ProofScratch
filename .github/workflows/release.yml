@@ -1,0 +1,143 @@
+name: ProofScratch Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ELAN_VERSION: "4.5.0"
+  ELAN_SHA256_LINUX_AMD64: "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4"
+  ELAN_SHA256_WINDOWS_AMD64: "299606d5465efeb44be5601366c4867e668ca0bad96cf3d4e25654f8e271853c"
+
+jobs:
+  build-desktop:
+    name: Build Release Bundle (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+            target: windows
+          - os: ubuntu-latest
+            label: linux-x64
+            target: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Flutter (pinned 3.50.1)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Install pinned elan v4.5.0 & Lean toolchain (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TC="$(tr -d '\r\n' < lean/lean-toolchain)"
+          curl -fsSL "https://github.com/leanprover/elan/releases/download/v${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/elan.tar.gz
+          echo "${ELAN_SHA256_LINUX_AMD64}  /tmp/elan.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/elan-extract
+          tar -xzf /tmp/elan.tar.gz -C /tmp/elan-extract
+          /tmp/elan-extract/elan-init -y --default-toolchain "$TC" --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned elan v4.5.0 & Lean toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tc = (Get-Content -Path 'lean\lean-toolchain' -Raw).Trim()
+          $zipPath = Join-Path $env:RUNNER_TEMP 'elan.zip'
+          $extractDir = Join-Path $env:RUNNER_TEMP 'elan-extract'
+          Invoke-WebRequest -Uri "https://github.com/leanprover/elan/releases/download/v$($env:ELAN_VERSION)/elan-x86_64-pc-windows-msvc.zip" -OutFile $zipPath
+          $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $env:ELAN_SHA256_WINDOWS_AMD64.ToLowerInvariant()) {
+            throw "SHA-256 mismatch for elan zip"
+          }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          & (Join-Path $extractDir 'elan-init.exe') -y --default-toolchain $tc --no-modify-path
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.elan\bin')
+
+      - name: Build Lean 4.33.1 proof engine
+        working-directory: lean
+        run: lake build
+
+      - name: Build Flutter desktop release
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ${{ matrix.target }} --release --suppress-analytics
+
+      - name: Package Windows release archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'proofscratch-windows-x64'
+          New-Item -ItemType Directory -Force -Path $stage, "$stage\lean\.lake\build\bin", "$stage\lean\.lake\build\lib" | Out-Null
+          Copy-Item -Recurse 'app\build\windows\x64\runner\Release\*' $stage
+          Copy-Item 'lean\lean-toolchain', 'lean\lakefile.toml' "$stage\lean\"
+          Copy-Item 'lean\.lake\build\bin\proofscratch-engine.exe' "$stage\lean\.lake\build\bin\"
+          Copy-Item -Recurse 'lean\.lake\build\lib\lean' "$stage\lean\.lake\build\lib\lean"
+          Copy-Item 'LICENSE', 'NOTICE', 'CREDITS.md', 'README.md' $stage
+          Compress-Archive -Path "$stage\*" -DestinationPath "proofscratch-windows-x64.zip" -Force
+
+      - name: Package Linux release archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/proofscratch-linux-x64"
+          mkdir -p "$STAGE/lean/.lake/build/bin" "$STAGE/lean/.lake/build/lib"
+          cp -a app/build/linux/x64/release/bundle/. "$STAGE/"
+          cp lean/lean-toolchain lean/lakefile.toml "$STAGE/lean/"
+          cp lean/.lake/build/bin/proofscratch-engine "$STAGE/lean/.lake/build/bin/"
+          cp -a lean/.lake/build/lib/lean "$STAGE/lean/.lake/build/lib/lean"
+          cp LICENSE NOTICE CREDITS.md README.md "$STAGE/"
+          tar -czf proofscratch-linux-x64.tar.gz -C "$RUNNER_TEMP" proofscratch-linux-x64
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proofscratch-${{ matrix.label }}
+          path: proofscratch-${{ matrix.label }}.*
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: sha256sum proofscratch-* > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "ProofScratch ${GITHUB_REF_NAME}" \
+            --generate-notes
