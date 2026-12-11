@@ -33,6 +33,8 @@ node scripts/check_hygiene.mjs
 2. Register the pack in `allPacks` inside `lean/ProofScratch/Main.lean`. Startup validation (`validateAllPacks`) checks for duplicate IDs, unregistered rules, and broken world prerequisites.
 3. Add canonical block solutions for every new level to `server/test-e2e.mjs` so CI verifies both live kernel checks (`kernelVerified: true`, `sorryCount: 0`) and project-compilable Peek Lean output (`import ProofScratch`).
 
-## Licensing
+## Licensing & Contact
 
 By submitting a pull request, you agree that your contributions are licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).
+
+For questions, educator/classroom inquiries, or collaboration, email **`siddhesh.sinha.ug.official1@gmail.com`** or open an issue via [GitHub Issues](https://github.com/siddhesh-sinha-ug-official1/ProofScratch/issues/new/choose).

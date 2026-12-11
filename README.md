@@ -115,8 +115,14 @@ node server/test-e2e.mjs
 node scripts/check_hygiene.mjs
 ```
 
+## Contact & Feedback
+
+- **Maintainer:** Siddhesh Sinha ([@siddhesh-sinha-ug-official1](https://github.com/siddhesh-sinha-ug-official1))
+- **Direct Contact & Collaboration:** Email [**`siddhesh.sinha.ug.official1@gmail.com`**](mailto:siddhesh.sinha.ug.official1@gmail.com) or open a [Collaboration / General Inquiry](https://github.com/siddhesh-sinha-ug-official1/ProofScratch/issues/new/choose).
+- **Bug Reports & Feature Ideas:** Open an issue via [GitHub Issues](https://github.com/siddhesh-sinha-ug-official1/ProofScratch/issues/new/choose), or copy a path-redacted diagnostic report from inside the app via **More (⋮) -> Report a Bug**.
+- **Security Vulnerabilities:** Report privately via [GitHub Security Advisories](https://github.com/siddhesh-sinha-ug-official1/ProofScratch/security/advisories/new) — see [`SECURITY.md`](SECURITY.md).
+
 ## License & Credits
 
 - Licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE), [`NOTICE`](NOTICE), and [`CREDITS.md`](CREDITS.md).
-- To report a bug from inside the app, open **More (⋮) -> Report a Bug** to copy a path-redacted diagnostic report.
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), and [`CHANGELOG.md`](CHANGELOG.md).
